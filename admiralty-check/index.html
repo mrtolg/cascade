@@ -1,28 +1,61 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Admiralty Check</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admiralty Check</title>
+<style>
+:root{--bg:#f3eee2;--card:#fffdf7;--ink:#1e1b16;--mut:#6b6355;--line:#cfc5ad;--red:#8c1c13;--mark:#ffe08a}
+@media (prefers-color-scheme:dark){:root{--bg:#15120f;--card:#1f1b17;--ink:#ece5d6;--mut:#a89f8d;--line:#40382d;--red:#e0665a;--mark:#6b5310}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 ui-monospace,Menlo,Consolas,monospace;padding:24px 16px}
+main{max-width:680px;margin:auto}
+h1{margin:0;color:var(--red);letter-spacing:.08em;text-transform:uppercase}
+h2{font-size:1rem;text-transform:uppercase;margin:28px 0 8px}
+textarea,select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:4px;padding:8px}
+textarea,select{width:100%}
+button{cursor:pointer;margin:0 6px 6px 0}
+.main{background:var(--red);color:var(--bg);border-color:var(--red);width:100%;margin-top:16px}
+label{display:block;margin:14px 0 4px}
+#out{background:var(--card);border:2px solid var(--red);border-radius:4px;padding:16px;margin-top:20px}
+#grade{font-size:3.5rem;font-weight:700;color:var(--red);line-height:1}
+mark{background:var(--mark);color:inherit}
+#text-view{white-space:pre-wrap;overflow-wrap:anywhere}
+small{color:var(--mut)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
 </head>
 <body>
-  <h1>Admiralty Check</h1>
-  <textarea id="claim" rows="4" placeholder="Paste a claim"></textarea>
+<main>
+<h1>Admiralty Check</h1>
+<p>Think like an analyst before you share. The source and the information are graded separately.</p>
 
-  <label for="who">Who published it?</label>
-  <select id="who">
-    <option value="official">Official body</option>
-    <option value="anon">Anonymous or forwarded</option>
-  </select>
+<h2>1. The claim</h2>
+<div id="examples"><small>Fictional examples:</small><br></div>
+<textarea id="claim" rows="4" placeholder="Paste a message, post or headline"></textarea>
 
-  <button id="run">Grade</button>
-  <p id="result"></p>
+<h2>2. Investigate</h2>
+<div id="questions"></div>
+<button class="main" id="run">Grade this claim</button>
+<p id="warn" role="alert"></p>
 
-  <script>
-    document.getElementById("run").onclick = () => {
-      const who = document.getElementById("who").value;
-      // TODO: give a letter based on "who"
-    };
-  </script>
-</body>
-</html>
+<section id="out" hidden aria-live="polite">
+  <div id="grade"></div>
+  <p id="meaning"></p>
+  <p><strong id="verdict"></strong></p>
+  <h2>Why</h2><ul id="why"></ul>
+  <h2>Check next</h2><ul id="next"></ul>
+  <h2>Warning signs in the wording</h2>
+  <p id="text-view"></p>
+  <ul id="flags"></ul>
+  <small>Wording does not change the grade: true messages can sound alarming and false ones calm.</small>
+</section>
+
+<p><small>This tool does not know the truth. It structures your judgement from your own answers. Nothing you type leaves this page.</small></p>
+</main>
+<script>
+const Q = {
+  who:    ["Who published it?", {official:"Official body or established outlet", small:"A named person or small site", anon:"Anonymous or forwarded", unknown:"I don't know"}],
+  track:  ["What is that source's track record?", {good:"Usually accurate", mixed:"Mixed", bad:"Has spread false information", unknown:"No known history"}],
+  confirm:["Do independent sources confirm it?", {many:"Yes, two or more", one:"Yes, one", none:"I looked and found none", against:"They contradict it", unchecked:"I haven't checked"}],
+  origin: ["Did you trace it to the original?", {match:"Yes, it says the same", differs:"Yes, but it says something
