@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Admiralty Check</title>
+</head>
+<body>
+  <h1>Admiralty Check</h1>
+  <textarea id="claim" rows="4" placeholder="Paste a claim"></textarea>
+
+  <label for="who">Who published it?</label>
+  <select id="who">
+    <option value="official">Official body</option>
+    <option value="anon">Anonymous or forwarded</option>
+  </select>
+
+  <button id="run">Grade</button>
+  <p id="result"></p>
+
+  <script>
+    document.getElementById("run").onclick = () => {
+      const who = document.getElementById("who").value;
+      // TODO: give a letter based on "who"
+    };
+  </script>
+</body>
+</html>
