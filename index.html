@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CASCADE · system-of-systems failure simulator</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header>
+  <div class="brand">CASCADE<span class="cursor">_</span></div>
+  <div class="tag">When one system falls, who's next? · NCSC problem book CP6</div>
+  <nav>
+    <a href="comms/going-dark.html">Going Dark</a>
+    <a href="comms/verify.html">Verify an alert</a>
+  </nav>
+</header>
+
+<div id="banner" class="banner hidden">
+  <strong>COMMS BLACKOUT.</strong> Phones, mobile data and emergency alerts are down.
+  <a href="comms/going-dark.html">Switch to Going Dark mode →</a>
+</div>
+
+<main>
+  <section class="graph-wrap">
+    <svg id="graph" viewBox="0 0 1000 640" preserveAspectRatio="xMidYMid meet"></svg>
+    <div id="legend" class="legend"></div>
+  </section>
+
+  <aside>
+    <div class="card">
+      <label for="scenario">Scenario</label>
+      <select id="scenario"></select>
+      <p id="blurb" class="muted"></p>
+    </div>
+
+    <div class="card clock">
+      <div id="clock" class="big">T+0.0h</div>
+      <div class="controls">
+        <button id="play">▶ Play</button>
+        <button id="reset">⟲</button>
+        <select id="speed" title="Playback speed">
+          <option value="120">1×</option>
+          <option value="50" selected>2×</option>
+          <option value="15">5×</option>
+        </select>
+      </div>
+      <input id="slider" type="range" min="0" value="0" step="1">
+      <div class="counts">
+        <span class="pill up"><b id="nUp">0</b> up</span>
+        <span class="pill backup"><b id="nBackup">0</b> on backup</span>
+        <span class="pill down"><b id="nDown">0</b> down</span>
+      </div>
+      <svg id="chart" viewBox="0 0 300 90" preserveAspectRatio="none"></svg>
+    </div>
+
+    <div class="card">
+      <h3>Selected node</h3>
+      <div id="detail" class="muted">Click a node. In any scenario, clicking also attacks it.</div>
+    </div>
+
+    <div class="card">
+      <h3>Single points of failure</h3>
+      <p class="muted small">Each node knocked out alone for 72h; outage it causes elsewhere.</p>
+      <ol id="critical"></ol>
+    </div>
+
+    <div class="card">
+      <h3>Event log</h3>
+      <ul id="log"></ul>
+    </div>
+  </aside>
+</main>
+
+<footer class="muted small">
+  Illustrative model of a fictional UK city. Dependencies and backup durations are assumptions, editable in js/data.js.
+</footer>
+
+<script src="js/data.js"></script>
+<script src="js/sim.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>

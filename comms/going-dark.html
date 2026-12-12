@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Going Dark · offline comms</title>
+<link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+<header>
+  <div class="brand">GOING DARK<span class="cursor">_</span></div>
+  <div class="tag">No internet. No power grid. No signal. Still talking.</div>
+  <nav><a href="../index.html">← Simulator</a><a href="verify.html">Verify an alert</a></nav>
+</header>
+<main style="display:block;padding:20px;max-width:900px">
+  <div class="card">
+    <h3>Placeholder · owner: Going Dark teammate</h3>
+    <p>Build the decentralised fallback channel here. It must work with every network off (airplane mode).</p>
+    <p class="muted">Suggested approach: data-over-sound between laptops/phones (speaker → microphone), store-and-forward so each device relays what it heard.
+      Messages use the shared format below so the Verify page can check them.</p>
+<pre class="muted">{ "from": "Council Emergency Cell", "time": "2026-12-12T14:05:00Z",
+  "text": "Water safe to drink in South. Shelter at Town Hall.",
+  "sig": "&lt;base64 ECDSA P-256 signature over from|time|text&gt;" }</pre>
+  </div>
+</main>
+</body>
+</html>

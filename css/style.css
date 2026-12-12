@@ -1,0 +1,71 @@
+:root {
+  --bg: #0b0d10; --panel: #13171c; --line: #232a33; --text: #e6e9ee; --muted: #8a94a3;
+  --up: #2fbf71; --backup: #f5a524; --down: #ff4d4f; --attacked: #b3001b;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace; }
+a { color: #6cc4ff; }
+header { display: flex; align-items: baseline; gap: 18px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
+.brand { font-size: 22px; font-weight: 700; letter-spacing: 3px; color: var(--down); }
+.cursor { animation: blink 1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.tag { color: var(--muted); flex: 1; }
+nav a { margin-left: 14px; }
+
+.banner { background: #3a0d10; border-bottom: 1px solid var(--down); padding: 10px 20px; color: #ffd2d3; }
+.banner a { margin-left: 10px; font-weight: 700; }
+.hidden { display: none; }
+
+main { display: grid; grid-template-columns: 1fr 360px; gap: 0; min-height: calc(100vh - 110px); }
+.graph-wrap { position: relative; padding: 10px; }
+#graph { width: 100%; height: calc(100vh - 140px); min-height: 520px; }
+.legend { position: absolute; left: 20px; bottom: 16px; display: flex; flex-wrap: wrap; gap: 12px; color: var(--muted); font-size: 12px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+
+aside { border-left: 1px solid var(--line); padding: 12px; overflow-y: auto; max-height: calc(100vh - 110px); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+.card h3 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); }
+label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+select, button { background: #1b2129; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font: inherit; cursor: pointer; }
+select#scenario { width: 100%; }
+button:hover, select:hover { border-color: #3a4552; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.big { font-size: 30px; font-weight: 700; }
+.controls { display: flex; gap: 8px; margin: 8px 0; }
+#play { flex: 1; }
+input[type=range] { width: 100%; accent-color: var(--down); }
+.counts { display: flex; gap: 6px; margin: 8px 0; flex-wrap: wrap; }
+.pill { border-radius: 999px; padding: 2px 10px; font-size: 12px; border: 1px solid; }
+.pill.up { color: var(--up); border-color: var(--up); }
+.pill.backup { color: var(--backup); border-color: var(--backup); }
+.pill.down { color: var(--down); border-color: var(--down); }
+#chart { width: 100%; height: 90px; background: #0e1115; border-radius: 6px; }
+
+#critical { margin: 0; padding-left: 22px; }
+#critical li { margin: 4px 0; cursor: pointer; }
+#critical .bar { height: 4px; background: var(--down); border-radius: 2px; margin-top: 2px; }
+#log { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow-y: auto; font-size: 12px; }
+#log li { padding: 3px 0; border-bottom: 1px dashed var(--line); }
+#log .t { color: var(--muted); margin-right: 6px; }
+.s-up { color: var(--up); } .s-backup { color: var(--backup); } .s-down, .s-attacked { color: var(--down); }
+
+/* graph */
+.edge { fill: none; stroke: #2a323d; stroke-width: 1.4; }
+.edge.cut { stroke: var(--down); stroke-dasharray: 5 4; animation: flow 0.8s linear infinite; }
+@keyframes flow { to { stroke-dashoffset: -9; } }
+.node { cursor: pointer; }
+.node circle.core { stroke-width: 3; transition: fill 0.25s; }
+.node.up circle.core { fill: #123222; }
+.node.backup circle.core { fill: #4a3207; }
+.node.down circle.core { fill: #4a0e10; }
+.node.attacked circle.core { fill: var(--attacked); }
+.node.selected circle.core { stroke: #fff !important; }
+.node text { fill: var(--text); font-size: 11px; text-anchor: middle; pointer-events: none; }
+.node text.sub { fill: var(--backup); font-size: 10px; }
+.node text.icon { font-size: 13px; font-weight: 700; }
+.node.down text.label, .node.attacked text.label { fill: #ff9a9b; }
+.pulse { fill: none; stroke: var(--down); stroke-width: 2; opacity: 0; }
+.node.attacked .pulse { animation: pulse 1.4s ease-out infinite; }
+@keyframes pulse { 0% { r: 20; opacity: 0.9; } 100% { r: 38; opacity: 0; } }
+footer { padding: 6px 20px; border-top: 1px solid var(--line); }
