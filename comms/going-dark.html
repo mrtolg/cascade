@@ -40,6 +40,7 @@
         <div class="screen hidden" id="scr-map">
           <div class="gps">GPS fix from satellites · <b>no mobile data needed</b> · map stored on phone</div>
           <div class="chips" id="map-chips"></div>
+          <div class="trail-note hidden" id="trail-note"></div>
           <svg id="map" viewBox="0 0 1000 700" preserveAspectRatio="xMidYMid meet"></svg>
           <div class="place-card hidden" id="place-card"></div>
         </div>
@@ -65,7 +66,8 @@
           <div class="contacts" id="contacts"></div>
           <ul class="chat" id="chat-list"></ul>
           <form class="compose" id="compose">
-            <input id="compose-text" autocomplete="off" placeholder="Message Mum…" maxlength="200">
+            <button type="button" id="loc-btn" title="Add my location" aria-label="Add my location">📍</button>
+            <input id="compose-text" autocomplete="off" placeholder="Message Mum…" maxlength="500">
             <button>Send</button>
           </form>
         </div>
@@ -114,7 +116,11 @@
         <span><i class="ring"></i>blocked a fake</span>
         <span><i class="sq"></i>relay post</span>
         <span><i class="you"></i>you</span>
+        <span><i style="background:#ffd34d"></i>path of the traced message</span>
       </div>
+      <div class="row simrow"><select id="track-sel" aria-label="Trace a message"></select></div>
+      <div class="trace small" id="trace"></div>
+      <p class="muted small" style="margin:4px 0">Click any phone on the map to message it.</p>
       <div class="stat" id="stat">Every dot is a phone. Messages hop when two phones are within ~90 m, and people walking around carry them further.</div>
       <div class="controls2">
         <label class="switch"><input type="checkbox" id="verify-toggle" checked> Phones check signatures before relaying</label>

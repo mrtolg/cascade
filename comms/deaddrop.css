@@ -175,3 +175,23 @@ button.bad { border-color: var(--down); color: #ffd2d3; }
 #chk-out .sos-btn { margin-top: 8px; width: 100%; }
 #chk-out button.go { margin-top: 6px; }
 @media (max-width: 960px) { .ops, .phone-col { min-width: 0; } .gd > * { min-width: 0; } }
+
+/* ---------- v4: message trace + free messaging ---------- */
+#world { cursor: pointer; }
+#track-sel { flex: 1 1 100%; min-width: 0; }
+.trace { background: #1a1708; border: 1px solid #5a4a12; border-radius: 6px; padding: 6px 8px; margin: 6px 0; color: #ffe9a8; }
+.trace:empty { display: none; }
+.trail-note { background: #1a1708; border: 1px solid #5a4a12; color: #ffe9a8; border-radius: 6px; padding: 6px 8px; font-size: 11px; margin-bottom: 6px; }
+#map .tr-line { fill: none; stroke: #ffd34d; stroke-width: 8; stroke-linejoin: round; stroke-linecap: round; }
+#map .tr-dot { fill: rgba(255, 211, 77, 0.35); }
+#map .tr-hop { fill: #ffd34d; stroke: #0b0d10; stroke-width: 3; }
+#map .tr-num { fill: #0b0d10; font-size: 18px; font-weight: 700; text-anchor: middle; }
+.contacts { flex-wrap: wrap; }
+.contacts button { flex: 1 1 auto; }
+.contacts button.pub { color: #ffe9a8; border-color: #5a4a12; }
+.contacts button.add { flex: 0 0 auto; color: #6cc4ff; border-style: dashed; }
+.chat li.pubnote { background: #1a1708; color: #ffe9a8; }
+.chat .who { display: block; font-size: 11px; color: #ffe9a8; }
+.chat .pathlink { color: #ffd34d; }
+#loc-btn { padding: 4px 8px; }
+.field { width: 100%; background: #0e1115; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 8px; font: inherit; }

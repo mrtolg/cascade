@@ -86,10 +86,11 @@
       if (r() < 0.4) {
         const [a, b] = edges[Math.floor(r() * edges.length)], t = r();
         const A = nodes[a], B = nodes[b];
-        add({ kind: "phone", x: A.x + (B.x - A.x) * t + (r() - 0.5) * 24, y: A.y + (B.y - A.y) * t + (r() - 0.5) * 24 });
-      } else add({ kind: "phone", mobile: true, ...walker(Math.floor(r() * nodes.length), r) });
+        add({ kind: "phone", name: pname(k), x: A.x + (B.x - A.x) * t + (r() - 0.5) * 24, y: A.y + (B.y - A.y) * t + (r() - 0.5) * 24 });
+      } else add({ kind: "phone", name: pname(k), mobile: true, ...walker(Math.floor(r() * nodes.length), r) });
     }
   }
+  const pname = (k) => "Phone " + String(k + 1).padStart(2, "0");
   function walker(start, r) {
     const to = adj[start][Math.floor(r() * adj[start].length)];
     return { from: start, to: to.to, len: to.d, t: r() * to.d, v: 14 + r() * 10, x: nodes[start].x, y: nodes[start].y };
@@ -106,6 +107,8 @@
         const list = opts.length ? opts : adj[a.to];
         const e = list[Math.floor(Math.random() * list.length)];
         a.from = a.to; a.to = e.to; a.len = e.d;
+        (a.track ||= []).push({ x: nodes[a.from].x, y: nodes[a.from].y, t: simSec }); // street corners passed, for message trails
+        if (a.track.length > 400) a.track.shift();
       }
       const A = nodes[a.from], B = nodes[a.to], f = a.t / a.len;
       a.x = A.x + (B.x - A.x) * f; a.y = A.y + (B.y - A.y) * f;
@@ -118,6 +121,7 @@
     const m = { id: nextId++, msg, kind, verdict: v.status, reason: v.reason, origin: origin.id, born: simSec, ...extra };
     const low = msg.text.toLowerCase();
     m.mentions = PLACES.filter((p) => p.match.some((s) => low.includes(s)));
+    m.parent = new Map(); m.originPos = { x: origin.x, y: origin.y };
     messages.set(m.id, m);
     origin.has.add(m.id); origin.hops.set(m.id, 0);
     if (origin === you && kind !== "chat") youReceived(m, false);
@@ -129,11 +133,15 @@
   function deliver(from, to, m) {
     const bad = m.verdict === "forged";
     if (bad && verifyOn) { to.rejected.add(m.id); to.flash = simSec; }
-    else { to.has.add(m.id); to.hops.set(m.id, (from.hops.get(m.id) || 0) + 1); }
+    else {
+      to.has.add(m.id); to.hops.set(m.id, (from.hops.get(m.id) || 0) + 1);
+      m.parent.set(to.id, { from: from.id, x1: from.x, y1: from.y, x: to.x, y: to.y, t: simSec }); // sender and receiver positions at the hand-off
+    }
     if (from === you) youStats.passed++;
     transfers.push({ a: from, b: to, t: simSec, bad });
     if (to === you) { if (bad && !verifyOn) m.believed = true; youReceived(m, bad && verifyOn); }
     if (m.kind === "chat" && to.id === m.toAgent && !m.delivered) chatDelivered(m);
+    if (m.kind === "chat" && m.toAgent == null) publicReply(m);
   }
 
   function exchange(dt) {
@@ -178,7 +186,7 @@
 
   // ---------- your phone reacting ----------
   function youReceived(m, blocked) {
-    if (m.kind === "chat") { if (chatWith !== m.fromName || tab !== "chat") $("badge-chat").classList.remove("hidden"); renderChat(); return; }
+    if (m.kind === "chat") { const room = m.toName === "Everyone nearby" ? m.toName : m.fromName; if (chatWith !== room || tab !== "chat") $("badge-chat").classList.remove("hidden"); renderChat(); return; }
     arrivals.push(m.id);
     if (blocked) youStats.blocked++;
     if (m.verdict === "genuine") applyToPlaces(m);
@@ -492,27 +500,64 @@
   }
   $("relay-toggle").onchange = (e) => { relayOn = e.target.checked; };
 
-  // ---------- Chat tab ----------
-  const CONTACTS = ["Mum", "Ali", EMERGENCY];
+  // ---------- Chat tab: message anyone, or everyone nearby ----------
+  const EVERYONE = "Everyone nearby";
+  let contacts = ["Mum", "Ali", EMERGENCY, EVERYONE], publicReplied = false;
   function renderContacts() {
-    $("contacts").innerHTML = CONTACTS.map((n) => `<button data-n="${n}" class="${n === chatWith ? "on" : ""}${n === EMERGENCY ? " sos" : ""}">${n}</button>`).join("");
-    $("compose-text").placeholder = `Message ${chatWith}…`;
+    $("contacts").innerHTML = contacts.map((n) => `<button data-n="${esc(n)}" class="${n === chatWith ? "on" : ""}${n === EMERGENCY ? " sos" : ""}${n === EVERYONE ? " pub" : ""}">${esc(n)}</button>`).join("") +
+      `<button data-new="1" class="add">+ New</button>`;
+    $("compose-text").placeholder = chatWith === EVERYONE ? "Post to everyone nearby…" : `Message ${chatWith}…`;
   }
-  $("contacts").onclick = (e) => { const n = e.target.dataset?.n; if (n) { chatWith = n; $("badge-chat").classList.add("hidden"); renderContacts(); renderChat(); } };
+  $("contacts").onclick = (e) => {
+    if (e.target.dataset?.new) return newContact();
+    const n = e.target.dataset?.n; if (n) { chatWith = n; $("badge-chat").classList.add("hidden"); renderContacts(); renderChat(); }
+  };
+  function addContact(name, agent) {
+    agent.name = name; agent.contact = true;
+    if (!contacts.includes(name)) contacts.splice(contacts.length - 1, 0, name);
+    chatWith = name; renderContacts(); renderChat();
+  }
+  function newContact() {
+    openSheet(`<h4>New contact</h4>
+      <p class="muted small">Message anyone with DEAD DROP. No phone number or network needed: the mesh finds their phone by its ID.</p>
+      <label>Name</label><input id="nc-name" class="field" maxlength="24" placeholder="e.g. Grandad, Dr Shah, Neighbour at No. 12">
+      <div class="row"><button id="nc-go" class="go">Add and message</button></div>
+      <p class="muted small">Tip: on the bird's-eye map you can also click any phone to message it.</p>`);
+    $("nc-name").focus();
+    const go = () => {
+      const name = $("nc-name").value.trim().slice(0, 24);
+      if (!name || contacts.includes(name) || agentByName(name)) { $("nc-name").placeholder = "Pick a new name"; $("nc-name").value = ""; return; }
+      const free = agents.filter((a) => a.kind === "phone" && !a.contact && a.name !== "Stranger");
+      addContact(name, free[Math.floor(Math.random() * free.length)]);
+      closeSheet(); showTab("chat");
+    };
+    $("nc-go").onclick = go;
+    $("nc-name").onkeydown = (e) => { if (e.key === "Enter") go(); };
+  }
+  const isPublic = (m) => m.toName === EVERYONE;
   function renderChat() {
     if (tab !== "chat") return;
-    const list = [...messages.values()].filter((m) => m.kind === "chat" &&
-      ((m.fromName === "You" && m.toName === chatWith) || (m.fromName === chatWith && you.has.has(m.id))));
-    $("chat-list").innerHTML = (chatWith === EMERGENCY ? `<li class="note">Messages here reach the fire crew and first aid post at the Fire Station through the mesh. Use it instead of 999 while calls are down.</li>` : "") +
-      list.map((m) => {
-        if (m.fromName !== "You") return `<li class="in">${esc(m.msg.text)}<span class="st">${hhmm(m.msg.time)} · via ${you.hops.get(m.id)} hops</span></li>`;
-        const carriers = agents.filter((a) => a !== you && a.has.has(m.id)).length;
-        const st = m.delivered ? `<span class="st ok">Delivered ✓✓ after ${m.delivered} min</span>`
-          : carriers ? `<span class="st">Sealed, carried by ${carriers} phone${carriers > 1 ? "s" : ""}…</span>` : `<span class="st">Waiting for a phone or relay in range…</span>`;
-        return `<li class="out">${esc(m.msg.text)}${st}</li>`;
-      }).join("");
+    const list = [...messages.values()].filter((m) => m.kind === "chat" && (chatWith === EVERYONE
+      ? isPublic(m) && (m.fromName === "You" || you.has.has(m.id))
+      : !isPublic(m) && ((m.fromName === "You" && m.toName === chatWith) || (m.fromName === chatWith && you.has.has(m.id)))));
+    const note = chatWith === EMERGENCY ? `<li class="note">Messages here reach the fire crew and first aid post at the Fire Station through the mesh. Use it instead of 999 while calls are down.</li>`
+      : chatWith === EVERYONE ? `<li class="note pubnote">Public channel: every phone that hears it passes it on. Posts are not verified: anyone can write here.</li>` : "";
+    $("chat-list").innerHTML = note + list.map((m) => {
+      const path = `<a href="#" class="pathlink" data-trace="${m.id}">path on map ›</a>`;
+      if (m.fromName !== "You") return `<li class="in">${chatWith === EVERYONE ? `<b class="who">${esc(m.fromName)}</b>` : ""}${esc(m.msg.text)}<span class="st">${hhmm(m.msg.time)} · via ${you.hops.get(m.id)} hops · ${path}</span></li>`;
+      const carriers = agents.filter((a) => a !== you && a.has.has(m.id)).length;
+      const st = isPublic(m) ? `<span class="st ${carriers ? "ok" : ""}">${carriers ? `Reached ${carriers} device${carriers > 1 ? "s" : ""}` : "Waiting for a phone or relay in range…"} · ${path}</span>`
+        : m.delivered ? `<span class="st ok">Delivered ✓✓ after ${m.delivered} min, ${trail(m, m.toAgent)?.length || "?"} hops · ${path}</span>`
+        : carriers ? `<span class="st">Sealed, carried by ${carriers} device${carriers > 1 ? "s" : ""}… · ${path}</span>` : `<span class="st">Waiting for a phone or relay in range…</span>`;
+      return `<li class="out">${esc(m.msg.text)}${st}</li>`;
+    }).join("");
   }
+  $("chat-list").onclick = (e) => {
+    const id = e.target.dataset?.trace; if (!id) return;
+    e.preventDefault(); traceMessage(+id); showTab("map");
+  };
   async function sendChat(to, text) {
+    if (to === EVERYONE) { await addMessage({ from: "You", time: clockIso(), text }, "chat", you, { fromName: "You", toName: EVERYONE, toAgent: null }); renderChat(); return; }
     const target = agentByName(to);
     await addMessage({ from: "You", time: clockIso(), text }, "chat", you, { fromName: "You", toName: to, toAgent: target.id });
     renderChat();
@@ -524,8 +569,17 @@
     const reply = m.toName === "Mum"
       ? (/safe/i.test(m.msg.text) ? "Thank God. I'm at St Anne's rest centre, they have heating. Come when you can." : "Got it love. I'm fine at St Anne's rest centre, come when you can.")
       : m.toName === EMERGENCY ? "Fire Station emergency post: your SOS is logged. A crew on foot is coming to Market St, about 15 min. Stay where you are and keep this phone on."
-      : "Got your message. Walking to Town Hall to charge my phone, see you there.";
+      : m.toName === "Ali" ? "Got your message. Walking to Town Hall to charge my phone, see you there."
+      : `${m.toName} here. Got your message. I'm OK, no signal here either. Will keep this on.`;
     setTimeout(() => addMessage({ from: m.toName, time: clockIso(), text: reply }, "chat", who, { fromName: m.toName, toName: "You", toAgent: you.id }), 1200);
+  }
+  // Someone nearby answers your first public post once it has spread a little.
+  function publicReply(m) {
+    if (publicReplied || m.fromName !== "You" || !isPublic(m) || m.parent.size < 6) return;
+    publicReplied = true;
+    const ids = [...m.parent.keys()], a = agents[ids[ids.length - 1]];
+    if (!a || a.kind !== "phone") { publicReplied = false; return; }
+    setTimeout(() => addMessage({ from: a.name, time: clockIso(), text: "Saw your post. I've got spare bottled water and a power bank at Hope St, flat 2. Knock twice." }, "chat", a, { fromName: a.name, toName: EVERYONE, toAgent: null }), 800);
   }
   $("compose").onsubmit = (e) => {
     e.preventDefault();
@@ -534,12 +588,132 @@
     $("compose-text").value = "";
     sendChat(chatWith, t);
   };
+  $("loc-btn").onclick = () => {
+    const i = $("compose-text");
+    i.value = (i.value ? i.value.trim() + " " : "") + "[My location: Market St, 160 m east of Market Square]";
+    i.focus();
+  };
   $("safe-btn").onclick = () => { for (const n of ["Mum", "Ali"]) sendChat(n, "I'm safe at home on Market St. Phone is on mesh mode."); };
   function sendSos() {
     chatWith = EMERGENCY; showTab("chat"); renderContacts();
     sendChat(EMERGENCY, "SOS from Market St (by the square): someone is hurt and needs help.");
   }
   $("sos-btn").onclick = sendSos;
+
+  // ---------- tracing a message: which devices, which hand-offs, who carried it how far ----------
+  let mapTrail = null;
+  // Hand-off chain from the sender to targetId, or null if targetId has not got it (yet).
+  function trail(m, targetId) {
+    if (targetId == null || !m.parent) return null;
+    const chain = []; let cur = targetId, guard = 0;
+    while (cur !== m.origin && m.parent.has(cur) && guard++ < 300) { const p = m.parent.get(cur); chain.unshift({ ...p, to: cur }); cur = p.from; }
+    return cur === m.origin ? chain : null;
+  }
+  const nameOf = (id) => { const a = agents[id]; return a === you ? "You" : a.kind === "relay" ? `${a.name} relay` : a.name; };
+  // The device whose route we show: the addressee, else your phone, else the device that got it last.
+  function traceTarget(m) {
+    if (m.toAgent != null && m.parent.has(m.toAgent)) return m.toAgent;
+    if (m.origin !== you.id && m.parent.has(you.id)) return you.id;
+    const ids = [...m.parent.keys()];
+    return ids.length ? ids[ids.length - 1] : null;
+  }
+  function traceMessage(id) { tracked = id; mapTrail = id; renderTrace(true); drawPhoneTrail(); }
+  function traceSummary(m) {
+    const tgt = traceTarget(m), chain = trail(m, tgt);
+    const reached = agents.filter((a) => a.has.has(m.id)).length;
+    if (!chain || !chain.length) return { reached, text: m.toAgent != null ? `Not delivered yet: still with ${reached} device${reached === 1 ? "" : "s"}.` : "No hand-offs yet." };
+    let prev = m.originPos, t0 = m.born;
+    const parts = [nameOf(m.origin)];
+    for (const h of chain) {
+      const walked = Math.round(legLen(leg(m, prev, t0, h)) * M_PER_UNIT);
+      parts.push(`${walked > 30 ? `(walked ${walked} m) ` : ""}→ ${nameOf(h.to)}`);
+      prev = h; t0 = h.t;
+    }
+    const mins = Math.max(1, Math.round((chain[chain.length - 1].t - m.born) / 60));
+    return { reached, chain, tgt, text: `${parts.join(" ")} · ${chain.length} hop${chain.length > 1 ? "s" : ""}, ${mins} min` };
+  }
+  let traceIds = "";
+  function renderTrace(force) {
+    const recent = [...messages.values()].filter((m) => m.parent).slice(-14).reverse();
+    const ids = recent.map((m) => m.id).join(",");
+    if (force || ids !== traceIds) {
+      traceIds = ids;
+      $("track-sel").innerHTML = `<option value="">Pick a message to trace…</option>` + recent.map((m) =>
+        `<option value="${m.id}"${m.id === tracked ? " selected" : ""}>${esc((m.kind === "chat" ? `${m.fromName} → ${m.toName}: ` : `${m.msg.from}: `) + m.msg.text).slice(0, 70)}</option>`).join("");
+    }
+    if (tracked == null) { $("trace").textContent = ""; return; }
+    const m = messages.get(tracked), t = traceSummary(m);
+    $("trace").innerHTML = `<b>Path:</b> ${esc(t.text)}<br><span class="muted">Reached ${t.reached} of ${agents.length} devices. Yellow route to ${t.tgt != null ? esc(nameOf(t.tgt)) : "…"}: solid = carried by someone walking, dashed = radio hop, numbers = hand-offs, small dots = every device it reached.</span>`;
+  }
+  $("track-sel").onchange = () => { const v = $("track-sel").value; if (v) traceMessage(+v); };
+  // Points a carrier walked between getting the message (t0, at p0) and passing it on (hop h).
+  function leg(m, p0, t0, h) {
+    const a = agents[h.from], pts = [{ x: p0.x, y: p0.y }];
+    for (const c of a.track || []) if (c.t > t0 && c.t < h.t) pts.push(c);
+    pts.push({ x: h.x1, y: h.y1 });
+    return pts;
+  }
+  const legLen = (pts) => pts.reduce((d, p, i) => (i ? d + Math.hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y) : 0), 0);
+  function drawTrail(g, m, scale) {
+    const t = traceSummary(m);
+    // every device this message reached, marked where it arrived
+    g.fillStyle = "rgba(255,211,77,0.35)";
+    for (const p of m.parent.values()) { g.beginPath(); g.arc(p.x, p.y, 3 * scale, 0, 7); g.fill(); }
+    if (!t.chain) return;
+    g.lineJoin = "round"; g.lineCap = "round";
+    let prev = m.originPos, t0 = m.born;
+    g.font = `bold ${12 * scale}px ui-monospace, Consolas, monospace`; g.textAlign = "center";
+    t.chain.forEach((h, i) => {
+      // carried on foot by the sender, along the streets it walked: solid
+      const pts = leg(m, prev, t0, h);
+      g.strokeStyle = "#ffd34d"; g.lineWidth = 4 * scale; g.setLineDash([]);
+      g.beginPath(); g.moveTo(pts[0].x, pts[0].y); for (const q of pts.slice(1)) g.lineTo(q.x, q.y); g.stroke();
+      if (legLen(pts) > 40) { const mid = pts[Math.floor(pts.length / 2)]; g.fillStyle = "#ffe9a8"; g.fillText(`${nameOf(h.from)} walks`, mid.x, mid.y - 10 * scale); }
+      // radio hop to the next device: dashed
+      g.setLineDash([6 * scale, 5 * scale]); g.lineWidth = 3 * scale;
+      g.beginPath(); g.moveTo(h.x1, h.y1); g.lineTo(h.x, h.y); g.stroke(); g.setLineDash([]);
+      g.fillStyle = "#ffd34d"; g.beginPath(); g.arc(h.x, h.y, 9 * scale, 0, 7); g.fill();
+      g.fillStyle = "#0b0d10"; g.fillText(String(i + 1), h.x, h.y + 4 * scale);
+      prev = h; t0 = h.t;
+    });
+    const end = agents[t.tgt];
+    g.strokeStyle = "#ffd34d"; g.lineWidth = 4 * scale;
+    g.beginPath(); g.moveTo(prev.x, prev.y); g.lineTo(end.x, end.y); g.stroke();
+  }
+  function drawPhoneTrail() {
+    const svg = $("map"), old = svg.querySelector("#trail");
+    if (old) old.remove();
+    $("trail-note").classList.toggle("hidden", mapTrail == null);
+    if (mapTrail == null) return;
+    const m = messages.get(mapTrail), t = traceSummary(m);
+    const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+    g.setAttribute("id", "trail");
+    let html = "";
+    for (const p of m.parent.values()) html += `<circle cx="${p.x}" cy="${p.y}" r="5" class="tr-dot"/>`;
+    if (t.chain) {
+      const end = agents[t.tgt];
+      const pts = []; let prev = m.originPos, t0 = m.born;
+      for (const h of t.chain) { pts.push(...leg(m, prev, t0, h), h); prev = h; t0 = h.t; }
+      pts.push(end);
+      html += `<polyline class="tr-line" points="${pts.map((p) => `${p.x},${p.y}`).join(" ")}"/>`;
+      t.chain.forEach((h, i) => { html += `<circle cx="${h.x}" cy="${h.y}" r="14" class="tr-hop"/><text x="${h.x}" y="${h.y + 7}" class="tr-num">${i + 1}</text>`; });
+    }
+    g.innerHTML = html;
+    svg.appendChild(g);
+    $("trail-note").innerHTML = `<b>Message path</b> · ${esc(t.text)} · reached ${t.reached} devices <a href="#" id="trail-clear">clear</a>`;
+    $("trail-clear").onclick = (e) => { e.preventDefault(); mapTrail = null; drawPhoneTrail(); };
+  }
+
+  // Click any phone on the bird's-eye map to message it.
+  $("world").onclick = (e) => {
+    const r = $("world").getBoundingClientRect(), x = ((e.clientX - r.left) / r.width) * 1000, y = ((e.clientY - r.top) / r.height) * 700;
+    let best = null, bd = 18;
+    for (const a of agents) { const d = Math.hypot(a.x - x, a.y - y); if (d < bd && a !== you && a.kind !== "relay") { bd = d; best = a; } }
+    if (!best) return;
+    if (!contacts.includes(best.name)) addContact(best.name, best);
+    else { chatWith = best.name; renderContacts(); }
+    showTab("chat"); renderChat(); $("compose-text").focus();
+  };
 
   // ---------- tabs ----------
   function showTab(t) {
@@ -549,7 +723,7 @@
     $("badge-" + t)?.classList.add("hidden");
     if (t === "chat") renderChat();
     if (t === "mesh") renderMesh();
-    if (t === "map") renderMap();
+    if (t === "map") { renderMap(); drawPhoneTrail(); }
     if (t === "alerts") renderTodo();
   }
   $("tabs").onclick = (e) => { const b = e.target.closest("button"); if (b) showTab(b.dataset.tab); };
@@ -588,13 +762,14 @@
       else {
         ctx.fillStyle = a === you ? "#fff" : c;
         ctx.beginPath(); ctx.arc(a.x, a.y, a === you ? 8 : a.kind === "contact" ? 7 : 5, 0, 7); ctx.fill();
-        if (a === you || a.kind === "contact") { ctx.strokeStyle = c; ctx.lineWidth = 3; ctx.stroke(); ctx.fillStyle = "#e6e9ee"; ctx.fillText(a.name, a.x, a.y + 24); }
+        if (a === you || a.kind === "contact" || a.contact) { ctx.strokeStyle = c; ctx.lineWidth = 3; ctx.stroke(); ctx.fillStyle = "#e6e9ee"; ctx.fillText(a.name, a.x, a.y + 24); }
       }
       if (tracked != null && a.rejected.has(tracked)) {
         ctx.strokeStyle = "#ff4d4f"; ctx.lineWidth = 2;
         ctx.beginPath(); ctx.arc(a.x, a.y, 9 + Math.max(0, 8 - (simSec - a.flash) / 4), 0, 7); ctx.stroke();
       }
     }
+    if (tracked != null) drawTrail(ctx, messages.get(tracked), 1);
   }
   function renderStat() {
     if (tracked == null) return;
@@ -682,7 +857,8 @@
     $("verify-toggle").checked = true; $("relay-toggle").checked = true; verifyOn = relayOn = true; todoAll = false;
     speed = 4; for (const b of document.querySelectorAll(".speed button")) b.classList.toggle("on", b.dataset.speed === "4");
     for (const p of PLACES) { p.kinds = [...p.baseKinds]; p.closed = false; delete p.latest; delete p.note; }
-    selPlace = null; filter = null; chatWith = "Mum";
+    selPlace = null; filter = null; chatWith = "Mum"; mapTrail = null; publicReplied = false; traceIds = "";
+    contacts = ["Mum", "Ali", EMERGENCY, EVERYONE];
     makeAgents();
     // Before this moment: the council's advice for this hour already reached everyone, plus a neighbour's rumour.
     await broadcastAdvice(true);
@@ -690,6 +866,12 @@
     for (const a of agents) if (a.id % 3 === 0 || a === you) { a.has.add(rumour.id); a.hops.set(rumour.id, 1); if (a === you) youReceived(rumour, false); }
     const mumMsg = await addMessage({ from: "Mum", time: clockIso(-20), text: "Are you OK? Power's out here too. No signal at all." }, "chat", agentByName("Mum"), { fromName: "Mum", toName: "You", toAgent: you.id });
     you.has.add(mumMsg.id); you.hops.set(mumMsg.id, 3);
+    // Two public posts from neighbours, already heard by some phones.
+    for (const [k, txt, off] of [[9, "Anyone have spare baby formula? Flat 4, Hope St. Can swap for tinned food.", -50], [23, "Corner shop on King St is open, cash only, still has bread.", -15]]) {
+      const a = agents.find((x) => x.name === pname(k));
+      const pm = await addMessage({ from: a.name, time: clockIso(off), text: txt }, "chat", a, { fromName: a.name, toName: EVERYONE, toAgent: null });
+      for (const b of agents) if (b.id % 2 === 0 || b === you) { b.has.add(pm.id); b.hops.set(pm.id, 2); }
+    }
     seeding = false;
     $("stat").textContent = "Every dot is a phone. Messages hop when two phones are within ~80 m, and people walking around carry them further.";
     $("place-card").classList.add("hidden");
@@ -702,15 +884,17 @@
   function tickClock() { const c = clockIso(); $("sb-clock").textContent = hhmm(c); const e = $("sc-clock"); if (e) e.textContent = Checker.human(c); }
 
   // ---------- main loop ----------
-  let last = performance.now(), uiTick = 0;
-  function frame(t) {
-    const dt = Math.min(0.05, (t - last) / 1000) * speed;
-    last = t;
+  let last = performance.now(), uiTick = 0, lastFrame = 0;
+  function step(t) {
+    const dt = Math.min(0.05, Math.max(0, t - last) / 1000) * speed;
+    last = t; lastFrame = performance.now();
     simSec += dt * SIM_PER_REAL;
     moveAgents(dt); exchange(dt); draw();
-    if ((uiTick += dt / speed) > 0.5) { uiTick = 0; renderMesh(); renderStat(); renderChat(); tickClock(); }
-    requestAnimationFrame(frame);
+    if ((uiTick += dt / speed) > 0.5) { uiTick = 0; renderMesh(); renderStat(); renderChat(); renderTrace(); if (tab === "map" && mapTrail != null) drawPhoneTrail(); tickClock(); }
   }
+  function frame(t) { step(t); requestAnimationFrame(frame); }
+  // Browsers pause animation frames in hidden or covered windows; keep the town moving anyway.
+  setInterval(() => { if (performance.now() - lastFrame > 200) step(performance.now()); }, 50);
 
   initSimLink();
   queue(reset).then(() => requestAnimationFrame(frame));
