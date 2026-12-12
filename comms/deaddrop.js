@@ -126,7 +126,8 @@
     messages.set(m.id, m);
     origin.has.add(m.id); origin.hops.set(m.id, 0);
     if (origin === you && kind !== "chat") youReceived(m, false);
-    if (!seeding) tracked = m.id;
+    // Follow what the presenter just sent; replies don't steal a trace someone picked by hand.
+    if (!seeding && !(pinned && kind === "chat" && origin !== you)) { tracked = m.id; pinned = false; }
     return m;
   }
   const giveToAll = (m) => { for (const a of agents) if (!a.has.has(m.id)) { a.has.add(m.id); a.hops.set(m.id, 2 + (a.id % 4)); if (a === you) youReceived(m, false); } };
@@ -638,11 +639,14 @@
     const ids = [...m.parent.keys()];
     return ids.length ? ids[ids.length - 1] : null;
   }
-  function traceMessage(id) { tracked = id; mapTrail = id; renderTrace(true); drawPhoneTrail(); }
+  let pinned = false;
+  function traceMessage(id) { tracked = id; mapTrail = id; pinned = true; renderTrace(true); drawPhoneTrail(); }
   function traceSummary(m) {
     const tgt = traceTarget(m), chain = trail(m, tgt);
     const reached = agents.filter((a) => a.has.has(m.id)).length;
-    if (!chain || !chain.length) return { reached, text: m.toAgent != null ? `Not delivered yet: still with ${reached} device${reached === 1 ? "" : "s"}.` : "No hand-offs yet." };
+    const refused = agents.filter((a) => a.rejected.has(m.id)).length;
+    if (!chain || !chain.length) return { reached, text: m.verdict === "forged" && refused ? `Blocked: ${refused} phone${refused === 1 ? "" : "s"} checked it and refused it, so it never left the attacker's phone.`
+      : m.toAgent != null ? `Not delivered yet: still with ${reached} device${reached === 1 ? "" : "s"}.` : "No hand-offs yet." };
     let prev = m.originPos, t0 = m.born;
     const parts = [nameOf(m.origin)];
     for (const h of chain) {
@@ -873,7 +877,7 @@
 
   async function reset() {
     seeding = true;
-    messages = new Map(); nextId = 1; tracked = null; transfers = []; arrivals = [];
+    messages = new Map(); nextId = 1; tracked = null; pinned = false; transfers = []; arrivals = [];
     youStats = { passed: 0, blocked: 0 }; simSec = 0;
     prevAdvice = { texts: new Set(), keys: new Set() };
     $("verify-toggle").checked = true; $("relay-toggle").checked = true; verifyOn = relayOn = true; todoAll = false;
