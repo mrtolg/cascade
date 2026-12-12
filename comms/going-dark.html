@@ -11,7 +11,7 @@
 <header>
   <div class="brand">GOING DARK<span class="cursor">_</span></div>
   <div class="tag">No masts. No mobile data. Still talking, still navigating, still able to tell truth from rumour.</div>
-  <nav><a href="../index.html">← Simulator</a><a href="verify.html">Verify an alert</a></nav>
+  <nav><a href="../index.html">← Simulator</a></nav>
 </header>
 
 <div class="gd">
@@ -21,7 +21,7 @@
       <div class="statusbar">
         <span id="sb-net">No service <b class="x">✕</b></span>
         <span id="sb-mesh" class="mesh-on">MESH · 0 nearby</span>
-        <span id="sb-clock">T+00:00</span>
+        <span id="sb-clock"></span>
       </div>
       <div class="appbar">
         <div class="appname">DEAD DROP</div>
@@ -31,8 +31,8 @@
       <div class="screens">
         <!-- Alerts -->
         <div class="screen" id="scr-alerts">
+          <button class="check-btn big-check" id="open-check">Heard something? Need something?<br><b>Check it here</b></button>
           <div class="todo" id="todo"></div>
-          <button class="check-btn" id="open-check">Heard something? Check if it's true</button>
           <ul class="alerts" id="alert-list"></ul>
         </div>
 
@@ -48,7 +48,7 @@
         <div class="screen hidden" id="scr-mesh">
           <div class="mesh-hero">
             <div class="big" id="mesh-near">0</div>
-            <div class="muted small">phones and relay posts in radio range (Bluetooth / Wi-Fi Direct, ~80 m)</div>
+            <div class="muted small">phones and relay posts in radio range (Bluetooth / Wi-Fi Direct, ~90 m; relay posts ~190 m)</div>
           </div>
           <label class="switch"><input type="checkbox" id="relay-toggle" checked> Carry messages for others <span class="muted small">(~2% battery an hour)</span></label>
           <div class="kv"><span>Messages stored on this phone</span><b id="mesh-stored">0</b></div>
@@ -95,7 +95,7 @@
       <h3>Linked to the CASCADE simulation</h3>
       <div class="row simrow">
         <select id="sc-select" aria-label="Scenario"></select>
-        <a id="sc-open" href="../index.html">Open this moment in the simulator →</a>
+        <a id="sc-open" href="../index.html" target="_blank" rel="noopener">Open this moment in the simulator →</a>
       </div>
       <label for="sc-time" class="small" id="sc-time-label">Hour of the crisis</label>
       <input type="range" id="sc-time" min="0" max="72" step="0.25" value="0">
@@ -115,18 +115,19 @@
         <span><i class="sq"></i>relay post</span>
         <span><i class="you"></i>you</span>
       </div>
-      <div class="stat" id="stat">Every dot is a phone. Messages hop when two phones are within ~80 m, and people walking around carry them further.</div>
+      <div class="stat" id="stat">Every dot is a phone. Messages hop when two phones are within ~90 m, and people walking around carry them further.</div>
       <div class="controls2">
         <label class="switch"><input type="checkbox" id="verify-toggle" checked> Phones check signatures before relaying</label>
-        <span class="speed">Speed <button data-speed="1" class="on">×1</button><button data-speed="4">×4</button><button data-speed="12">×12</button></span>
+        <span class="speed">Speed <button data-speed="1">×1</button><button data-speed="4" class="on">×4</button><button data-speed="12">×12</button></span>
       </div>
     </div>
 
     <div class="card">
-      <h3>Council emergency cell (authority)</h3>
+      <h3>Authorities (signed alerts)</h3>
+      <select id="auth-from" aria-label="Signer"><option>Council Emergency Cell</option><option>Fire &amp; Rescue Service</option></select>
       <textarea id="auth-text" rows="2">Rest centre OPEN at the Fire Station (South) from 15:00. Bring your medication.</textarea>
-      <div class="row"><button id="auth-send" class="go">Sign and broadcast from Town Hall</button></div>
-      <p class="muted small">Signs with the council's private key (ECDSA P-256). Every phone already holds the matching public key, so it can check the alert with no network.</p>
+      <div class="row"><button id="auth-send" class="go">Sign and broadcast</button></div>
+      <p class="muted small">Signs with that authority's private key (ECDSA P-256). Every phone already holds both public keys, so it checks alerts with no network. Two independent signers: if Town Hall falls, the Fire Station can still send verified alerts.</p>
     </div>
 
     <div class="card">
@@ -135,7 +136,7 @@
         <button id="adv-fake" class="bad">Inject a fake "official" alert</button>
         <button id="adv-edit" class="bad">Edit a real alert</button>
       </div>
-      <p class="muted small">Fakes start on one phone near the hospital. Phones that check signatures refuse to pass them on, so the rumour dies out. Untick the check above to see it spread instead.</p>
+      <p class="muted small">Fakes start on a stranger's phone next to yours. Phones that check signatures refuse to pass them on, so the rumour dies out. Untick the check above to see it spread instead.</p>
     </div>
 
     <div class="card how">

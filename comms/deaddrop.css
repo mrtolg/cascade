@@ -159,3 +159,19 @@ button.bad { border-color: var(--down); color: #ffd2d3; }
 .simlink input[type=range] { accent-color: var(--backup); }
 #sc-summary { margin: 4px 0 2px; }
 #sc-summary div { margin: 2px 0; }
+
+/* ---------- v3: critic round 1 ---------- */
+.simrow { flex-wrap: wrap; }
+.simrow select { flex: 1 1 200px; min-width: 0; max-width: 100%; }
+#auth-from { width: 100%; margin-bottom: 6px; }
+.big-check { padding: 12px 10px; font-size: 13px; border-style: solid; border-color: #2c5a7a; background: #10202c; line-height: 1.4; }
+.big-check b { font-size: 15px; color: #fff; }
+.bigv { font-size: 24px; font-weight: 800; letter-spacing: 2px; margin-bottom: 4px; }
+.verdict.genuine .bigv { color: var(--up); } .verdict.forged .bigv { color: var(--down); } .verdict.unsigned .bigv { color: var(--backup); }
+.todo .more { margin-top: 6px; width: 100%; }
+.alerts li.plain { border-left-color: #9fb3c8; }
+.vbadge.plain { color: #cfd6df; }
+.toast.plain { border-left-color: #9fb3c8; }
+#chk-out .sos-btn { margin-top: 8px; width: 100%; }
+#chk-out button.go { margin-top: 6px; }
+@media (max-width: 960px) { .ops, .phone-col { min-width: 0; } .gd > * { min-width: 0; } }

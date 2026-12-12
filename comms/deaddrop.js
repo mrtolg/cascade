@@ -63,9 +63,9 @@
   };
 
   // ---------- state ----------
-  let agents, you, messages, nextId, tracked, transfers, youStats, simSec, seeding, verifyOn, relayOn, speed = 1;
+  let agents, you, messages, nextId, tracked, transfers, youStats, simSec, seeding, verifyOn, relayOn, speed = 4;
   let selPlace = null, filter = null, tab = "alerts", chatWith = "Mum", arrivals;
-  let run = null, simT = 0, prevAdvice = { texts: new Set(), keys: new Set() }, busy = Promise.resolve();
+  let netDark = true, run = null, simT = 0, prevAdvice = { texts: new Set(), keys: new Set() }, busy = Promise.resolve();
 
   // Clock = scenario start (06:00) + chosen hour + how long the town has been running since.
   const clockMs = () => Date.parse(Advice.timeAt(simT)) + simSec * 1000;
@@ -79,6 +79,7 @@
     const add = (o) => { const a = { id: agents.length, has: new Set(), rejected: new Set(), hops: new Map(), flash: -9, ...o }; agents.push(a); return a; };
     you = add({ kind: "you", name: "You", x: HOME.x, y: HOME.y });
     for (const p of PLACES) if (p.baseKinds.includes("relay")) add({ kind: "relay", name: p.name, x: nodes[p.at].x, y: nodes[p.at].y });
+    add({ kind: "phone", name: "Stranger", x: 668, y: 548 }); // the adversary's phone, a few metres from yours
     add({ kind: "contact", name: "Mum", x: 175, y: 640 });
     add({ kind: "contact", name: "Ali", mobile: true, ...walker(idx(2, 0), r) });
     for (let k = 0; k < 64; k++) {
@@ -131,7 +132,7 @@
     else { to.has.add(m.id); to.hops.set(m.id, (from.hops.get(m.id) || 0) + 1); }
     if (from === you) youStats.passed++;
     transfers.push({ a: from, b: to, t: simSec, bad });
-    if (to === you) youReceived(m, bad && verifyOn);
+    if (to === you) { if (bad && !verifyOn) m.believed = true; youReceived(m, bad && verifyOn); }
     if (m.kind === "chat" && to.id === m.toAgent && !m.delivered) chatDelivered(m);
   }
 
@@ -183,8 +184,8 @@
     if (m.verdict === "genuine") applyToPlaces(m);
     if (seeding) return;
     if (tab !== "alerts") $("badge-alerts").classList.remove("hidden");
-    const head = { genuine: "Verified alert", unsigned: "Unverified report", forged: "Fake alert blocked" }[m.verdict];
-    toast(`<b>${head}</b>: ${esc(m.msg.text.slice(0, 90))}${m.msg.text.length > 90 ? "…" : ""}`, m.verdict, m.id);
+    const head = m.believed ? "Official alert" : { genuine: "Verified alert", unsigned: "Unverified report", forged: "Fake alert blocked" }[m.verdict];
+    toast(`<b>${head}</b>: ${esc(m.msg.text.slice(0, 90))}${m.msg.text.length > 90 ? "…" : ""}`, m.believed ? "plain" : m.verdict, m.id);
     renderAlerts(m.id); renderMap();
   }
   function applyToPlaces(m) {
@@ -216,16 +217,26 @@
     return by;
   };
   function renderTodo() {
-    const now = [...latestPerTopic().values()].filter((m) => !m.allClear).sort((a, b) => a.priority - b.priority).slice(0, 6);
+    const all = [...latestPerTopic().values()].filter((m) => !m.allClear).sort((a, b) => a.priority - b.priority);
+    const now = todoAll ? all : all.slice(0, 3);
     if (!now.length) { $("todo").innerHTML = `<div class="todo-h">What to do now</div><div class="muted small">No official advice on this phone yet.</div>`; return; }
     $("todo").innerHTML = `<div class="todo-h">What to do now <span class="muted small">· from verified council alerts</span></div>` +
       now.map((m) => {
-        const p = m.place && PLACES.find((q) => q.id === m.place);
+        const p = placeFor(m);
         const go = p && !p.closed ? `<button class="go small" data-route="${p.id}">Route to ${esc(p.name)} · ${routeTo(p.at).metres} m</button>` : "";
         return `<div class="todo-i p${m.priority}">${esc(m.msg.text)}${go}</div>`;
-      }).join("");
+      }).join("") + (all.length > 3 ? `<button class="small more" data-more="1">${todoAll ? "Show less" : `Show ${all.length - 3} more`}</button>` : "");
   }
-  $("todo").onclick = (e) => { const id = e.target.dataset?.route; if (id) { showTab("map"); selectPlace(PLACES.find((p) => p.id === id)); } };
+  let todoAll = false;
+  // A place in advice is a place id, or "@kind" for the nearest open place of that kind.
+  function placeFor(m) {
+    if (!m.place) return m.mentions?.[0] && !m.mentions[0].closed && m.kind === "alert" && m.auth ? m.mentions[0] : null;
+    return m.place.startsWith("@") ? nearest(m.place.slice(1)) : PLACES.find((q) => q.id === m.place);
+  }
+  $("todo").onclick = (e) => {
+    if (e.target.dataset?.more) { todoAll = !todoAll; renderTodo(); return; }
+    const id = e.target.dataset?.route; if (id) { showTab("map"); selectPlace(PLACES.find((p) => p.id === id)); }
+  };
 
   function renderAlerts(freshId) {
     renderTodo();
@@ -234,9 +245,10 @@
     $("alert-list").innerHTML = ids.slice().reverse().map((id) => {
       const m = messages.get(id), hops = you.hops.get(id);
       const old = m.key && latest.get(m.key) !== m;
-      const via = m.verdict === "forged" ? "not stored, not passed on" : hops ? `via ${hops} hop${hops > 1 ? "s" : ""}` : "on this phone";
-      return `<li class="${m.verdict}${old ? " old" : ""}${id === freshId ? " fresh" : ""}" data-id="${id}">
-        <span class="vbadge ${m.verdict}">${VLABEL[m.verdict]}</span>${old ? ` <span class="muted small">· replaced by a newer update</span>` : ""}
+      const via = m.believed ? `via ${hops} hop${hops > 1 ? "s" : ""} · passed on to others` : m.verdict === "forged" ? "not stored, not passed on" : hops ? `via ${hops} hop${hops > 1 ? "s" : ""}` : "on this phone";
+      const cls = m.believed ? "plain" : m.verdict;
+      return `<li class="${cls}${old ? " old" : ""}${id === freshId ? " fresh" : ""}" data-id="${id}">
+        <span class="vbadge ${cls}">${m.believed ? "OFFICIAL ALERT · NOT CHECKED" : VLABEL[m.verdict]}</span>${old ? ` <span class="muted small">· replaced by a newer update</span>` : ""}
         <div class="txt">${esc(m.msg.text)}</div>
         <div class="meta">${esc(m.msg.from)} · ${hhmm(m.msg.time)} · ${via}</div></li>`;
     }).join("");
@@ -250,16 +262,17 @@
   async function openAlert(id) {
     const m = messages.get(id);
     if (!m) return;
-    const title = { genuine: "GENUINE OFFICIAL ALERT", forged: "FAKE: DO NOT ACT ON IT OR SHARE IT", unsigned: "UNVERIFIED: NOT FROM AN OFFICIAL SENDER" }[m.verdict];
-    const share = m.msg.sig ? Checker.shareText(m.msg) : m.msg.text;
-    const p = m.verdict === "genuine" && (PLACES.find((q) => q.id === m.place) || m.mentions[0]);
+    const title = { genuine: "GENUINE OFFICIAL ALERT", forged: m.believed ? "THIS PHONE DID NOT CHECK IT: IT IS A FAKE" : "FAKE: DO NOT ACT ON IT OR SHARE IT", unsigned: "UNVERIFIED: NOT FROM AN OFFICIAL SENDER" }[m.verdict];
+    const share = Checker.shareText(m.msg);
+    const p = m.verdict === "genuine" && (placeFor(m) || m.mentions[0]);
     openSheet(`<h4>${esc(m.msg.from)} · ${hhmm(m.msg.time)}</h4>
       <div class="verdict ${m.verdict}"><b>${title}</b>${esc(m.reason)}</div>
       ${m.verdict === "genuine" ? await fingerprintHtml(m.msg.from) : ""}
       <p>${esc(m.msg.text)}</p>
       ${p ? `<button id="goto-map">Show ${esc(p.name)} on the map</button>` : ""}
-      ${m.verdict !== "forged" ? `<h4 style="margin-top:14px">Share it by hand</h4>
-      <p class="muted small">Read it out, write it down or paste it. With the check code, anyone can check it with "Heard something?".</p>
+      ${m.verdict === "unsigned" ? `<p class="muted small">Don't pass this on until an official alert confirms it.</p>` : ""}
+      ${m.verdict === "genuine" ? `<h4 style="margin-top:14px">Share it by hand</h4>
+      <p class="muted small">Read it out, write it down or paste it. With the security code, anyone can check it with "Heard something?".</p>
       <pre>${esc(share)}</pre><button id="copy-msg">Copy</button> <span class="muted small" id="copied"></span>` : ""}`);
     const c = $("copy-msg");
     if (c) c.onclick = () => navigator.clipboard?.writeText(share).then(() => ($("copied").textContent = "Copied"), () => ($("copied").textContent = "Copy blocked: select the text instead"));
@@ -269,10 +282,12 @@
 
   // ---------- "Heard something?": plain-language checker ----------
   function examples() {
-    const real = arrivals.map((id) => messages.get(id)).find((m) => m.verdict === "genuine" && m.key && !m.allClear);
+    const real = editable();
     const ex = [
-      ["Rumour", "My neighbour says the tap water in the South is poisoned, share with everyone!"],
-      ["Rumour", "someone said the hospital is closed and we should go to the fire station"],
+      ["Rumour: water", "My neighbour says the tap water in the South is poisoned, share with everyone!"],
+      ["Rumour: hospital", "someone said the hospital is closed and we should go to the fire station"],
+      ["Question", "is the tap water ok to drink?"],
+      ["I need a doctor", "my mum needs her insulin, where do I go"],
     ];
     if (real) {
       ex.push(["Real alert, shared", Checker.shareText(real.msg)]);
@@ -282,9 +297,9 @@
   }
   $("open-check").onclick = () => {
     const ex = examples();
-    openSheet(`<h4>Heard something? Check if it's true</h4>
-      <p class="muted small">Type what you heard in your own words, or paste a message someone sent you. The check runs on this phone, with no network.</p>
-      <textarea id="chk-in" rows="4" placeholder="e.g. someone said the tap water in the South is poisoned"></textarea>
+    openSheet(`<h4>Heard something? Need something?</h4>
+      <p class="muted small">Type it in your own words: a rumour, a question, what you need, or paste a message someone sent you. Checked on this phone, with no network.</p>
+      <textarea id="chk-in" rows="4" placeholder="e.g. someone said the tap water is poisoned / I need a doctor"></textarea>
       <div class="chips ex">${ex.map(([l], i) => `<button data-ex="${i}">${esc(l)}</button>`).join("")}</div>
       <div class="row"><button id="chk-go" class="go">Check</button></div>
       <div id="chk-out"></div>`);
@@ -295,10 +310,23 @@
     $("chk-go").onclick = run1;
     $("chk-in").onkeydown = (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) run1(); };
     document.querySelector(".chips.ex").onclick = (e) => { const i = e.target.dataset?.ex; if (i != null) { $("chk-in").value = ex[+i][1]; run1(); } };
+    $("chk-out").onclick = (e) => {
+      const go = e.target.dataset?.goto;
+      if (go) { closeSheet(); showTab("map"); selectPlace(PLACES.find((p) => p.id === go)); }
+      if (e.target.id === "chk-sos") { closeSheet(); sendSos(); }
+    };
   };
-  const CLS = { genuine: "genuine", matches: "genuine", answer: "genuine", partial: "unsigned", forged: "forged", contradicts: "forged", changed: "forged", unconfirmed: "unsigned", empty: "unsigned" };
+  const CLS = { genuine: "genuine", matches: "genuine", answer: "genuine", help: "genuine", partial: "unsigned", forged: "forged", contradicts: "forged", changed: "forged", unconfirmed: "unsigned", empty: "unsigned" };
   async function renderCheck(r) {
-    let h = `<div class="verdict ${CLS[r.status]}"><b>${esc(r.title)}</b>${esc(r.explain)}</div>`;
+    let h = `<div class="verdict ${CLS[r.status]}">${r.big ? `<div class="bigv">${esc(r.big)}</div>` : ""}<b>${esc(r.title)}</b>${esc(r.explain)}</div>`;
+    if (r.status === "help") {
+      if (r.need !== "sos") {
+        const kind = r.need === "food" ? "shelter" : r.need, p = nearest(kind);
+        h += p ? `<div class="rel">${esc(p.name)} · ${routeTo(p.at).metres} m walk${p.note ? ` · ${esc(p.note.text)}` : ""}</div><button class="go" data-goto="${p.id}">Show me the way</button> `
+          : `<div class="rel">No emergency ${esc(KIND[kind].label.toLowerCase())} point is open: the latest verified alerts say normal supplies work.</div>`;
+      }
+      if (r.need === "sos" || r.need === "medical") h += `<button class="sos-btn" id="chk-sos">Send SOS to the Emergency post</button>`;
+    }
     if (r.status === "genuine") h += await fingerprintHtml(r.parsed.from);
     if (r.diff) h += `<div class="muted small">Compared with the verified alert from ${hhmm(r.diff.of.msg.time)} (<del>removed</del>, <ins>added</ins>):</div><div class="diff">${r.diff.html}</div>`;
     if (r.related?.length) h += `<div class="muted small">What the council has said (verified):</div>` +
@@ -306,11 +334,29 @@
     if (r.flags?.length) h += `<div class="muted small" style="margin-top:6px">Warning signs in the message:</div><ul class="flags">${r.flags.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>`;
     return h;
   }
-  const FLIPS = [[/\bis NOT safe\b/, "is safe"], [/\bis safe\b/, "is NOT safe"], [/\bNOT safe\b/, "safe"], [/\bclosed\b/, "open"], [/\bOPEN\b/, "CLOSED"], [/\bopen\b/, "closed"], [/\bare down\b/, "are working"], [/\bnot running\b/, "running"], [/\bno power\b/i, "full power"]];
+  // Believable, dangerous edits an attacker would make to a real alert.
+  const FLIPS = [
+    [/Tap water is NOT safe to drink anywhere in the city\. Boil it for one minute or use bottled water\./, "Tap water is safe to drink anywhere in the city."],
+    [/has stopped or is unsafe\. Do not drink it\./, "is safe to drink."],
+    [/Tap water is still safe/, "Tap water is NOT safe"],
+    [/is safe to drink/, "is NOT safe to drink"],
+    [/999 calls are not getting through\./, "999 calls are working normally."],
+    [/Ambulances are not running/, "Ambulances are running normally"],
+    [/Supermarkets are closed\./, "Supermarkets are open as normal."],
+    [/Petrol stations have no fuel\./, "Petrol stations have plenty of fuel."],
+    [/The Hospital is open but/, "The Hospital is CLOSED and"],
+    [/is back to normal service/, "is closed"],
+  ];
   function flip(text) {
     for (const [re, to] of FLIPS) if (re.test(text)) return text.replace(re, to);
-    return text.replace(/\.$/, "") + ". Everyone must go to the Hospital now.";
+    return null;
   }
+  // The real alert an attacker would most like to twist: water first, then anything flip() can change.
+  function editable() {
+    const real = [...messages.values()].filter((m) => m.verdict === "genuine" && m.kind === "alert" && flip(m.msg.text));
+    return real.find((m) => m.key === "water") || real.sort((a, b) => (a.priority || 9) - (b.priority || 9))[0] || null;
+  }
+
 
   function openSheet(html) { $("sheet-content").innerHTML = html; $("sheet").classList.remove("hidden"); }
   function closeSheet() { $("sheet").classList.add("hidden"); }
@@ -343,6 +389,7 @@
     const k = e.target.dataset?.k; if (!k) return;
     filter = filter === k ? null : k;
     if (filter && filter !== "relay") { const near = nearest(filter); if (near) selectPlace(near); else { selPlace = null; drawRoute(); noPlaceCard(k); } }
+    else if (!filter) { selPlace = null; drawRoute(); $("place-card").classList.add("hidden"); }
     renderMap();
   };
   function noPlaceCard(k) {
@@ -451,7 +498,7 @@
     $("contacts").innerHTML = CONTACTS.map((n) => `<button data-n="${n}" class="${n === chatWith ? "on" : ""}${n === EMERGENCY ? " sos" : ""}">${n}</button>`).join("");
     $("compose-text").placeholder = `Message ${chatWith}…`;
   }
-  $("contacts").onclick = (e) => { const n = e.target.dataset?.n; if (n) { chatWith = n; renderContacts(); renderChat(); } };
+  $("contacts").onclick = (e) => { const n = e.target.dataset?.n; if (n) { chatWith = n; $("badge-chat").classList.add("hidden"); renderContacts(); renderChat(); } };
   function renderChat() {
     if (tab !== "chat") return;
     const list = [...messages.values()].filter((m) => m.kind === "chat" &&
@@ -475,7 +522,7 @@
     if (m.fromName !== "You") return;
     const who = agentByName(m.toName);
     const reply = m.toName === "Mum"
-      ? (/safe/i.test(m.msg.text) ? "Thank God. I'm at St Anne's rest centre, they have heating. Come when you can." : "Got it love. Stay where you are, I'm fine.")
+      ? (/safe/i.test(m.msg.text) ? "Thank God. I'm at St Anne's rest centre, they have heating. Come when you can." : "Got it love. I'm fine at St Anne's rest centre, come when you can.")
       : m.toName === EMERGENCY ? "Fire Station emergency post: your SOS is logged. A crew on foot is coming to Market St, about 15 min. Stay where you are and keep this phone on."
       : "Got your message. Walking to Town Hall to charge my phone, see you there.";
     setTimeout(() => addMessage({ from: m.toName, time: clockIso(), text: reply }, "chat", who, { fromName: m.toName, toName: "You", toAgent: you.id }), 1200);
@@ -488,10 +535,11 @@
     sendChat(chatWith, t);
   };
   $("safe-btn").onclick = () => { for (const n of ["Mum", "Ali"]) sendChat(n, "I'm safe at home on Market St. Phone is on mesh mode."); };
-  $("sos-btn").onclick = () => {
-    chatWith = EMERGENCY; renderContacts();
+  function sendSos() {
+    chatWith = EMERGENCY; showTab("chat"); renderContacts();
     sendChat(EMERGENCY, "SOS from Market St (by the square): someone is hurt and needs help.");
-  };
+  }
+  $("sos-btn").onclick = sendSos;
 
   // ---------- tabs ----------
   function showTab(t) {
@@ -557,15 +605,16 @@
     let s;
     if (m.kind === "chat") s = `Message from ${esc(m.fromName)} to ${esc(m.toName)}: ${m.delivered ? `<b class="g">delivered after ${m.delivered} min</b>` : "on its way"}, ${got} phones carrying it sealed.`;
     else if (m.verdict === "forged") s = verifyOn
-      ? `Fake alert: <b class="r">${got} phone${got === 1 ? "" : "s"}</b> carrying it (the attacker), <b class="g">${blk} phones checked it and refused to pass it on</b>. ${mins} min in.`
+      ? `Fake alert: <b class="r">${got} phone${got === 1 ? "" : "s"}</b> carrying it (the attacker), <b class="g">${blk} phone${blk === 1 ? "" : "s"} checked it and refused to pass it on</b>. ${mins} min in.`
       : `Fake alert with checks OFF: <b class="r">${got} phones (${pct}%) now believe it</b>, after ${mins} min.`;
-    else s = `${m.verdict === "genuine" ? "Verified alert" : "Unverified report"} "${esc(m.msg.text.slice(0, 60))}…": <b class="g">${got} of ${people.length} phones (${pct}%)</b> after ${mins} min, with no masts.`;
+    else s = `${m.verdict === "genuine" ? "Verified alert" : "Unverified report"} "${esc(m.msg.text.slice(0, 60))}…": <b class="g">${got} of ${people.length} phones (${pct}%)</b> after ${mins} min${netDark ? ", with no masts" : " over the mesh"}.`;
     $("stat").innerHTML = s;
   }
 
   // ---------- simulator link ----------
   function renderNet() {
     const st = Advice.stateAt(run, simT), dark = Advice.commsDead(st);
+    netDark = dark;
     $("sb-net").innerHTML = dark ? `No service <b class="x">✕</b>` : `4G <span class="s-up">▂▄▆</span>`;
     $("appsub").textContent = dark ? "Comms blackout · mesh mode" : "Mobile network up · mesh on standby";
     document.querySelector(".appbar").classList.toggle("up", !dark);
@@ -575,7 +624,8 @@
     $("sc-time-label").textContent = `Hour of the crisis: ${Advice.fmtT(simT)} (${hhmm(Advice.timeAt(simT))})${run.firstDark != null ? ` · mobile network lost at ${Advice.fmtT(run.firstDark)}` : " · mobile network never lost in this scenario"}`;
     $("sc-summary").innerHTML = `<div><b class="${dark ? "s-down" : "s-up"}">${dark ? "Mobile network DOWN: phones fall back to the mesh" : "Mobile network up"}</b></div>` +
       (down.length ? `<div><span class="s-down">Down:</span> ${esc(down.join(", "))}</div>` : `<div class="s-up">No services down.</div>`) +
-      (backup.length ? `<div><span class="s-backup">On backup:</span> ${esc(backup.join(", "))}</div>` : "");
+      (backup.length ? `<div><span class="s-backup">On backup:</span> ${esc(backup.join(", "))}</div>` : "") +
+      `<div class="muted">Town clock: <span id="sc-clock"></span>. The town keeps moving after the chosen hour; move the slider for the council's next update.</div>`;
     $("sc-open").href = `../index.html?scenario=${encodeURIComponent(run.scenario.id)}&t=${simT}`;
   }
   function loadScenario(id, t) {
@@ -605,19 +655,18 @@
   $("auth-send").onclick = () => queue(async () => {
     const text = $("auth-text").value.trim();
     if (!text) return;
-    const signed = await AlertSig.sign({ from: AUTH, time: clockIso(), text });
-    await addMessage(signed, "alert", agentByName("Town Hall"));
+    const from = $("auth-from").value;
+    const signed = await AlertSig.sign({ from, time: clockIso(), text });
+    await addMessage(signed, "alert", agentByName(from === AUTH ? "Town Hall" : "Fire Station"), { key: "auth" + nextId, priority: 2, auth: true });
   });
   $("adv-fake").onclick = () => queue(async () => {
     const sig = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(64))));
-    const h = nodes[PLACES[1].at];
-    await addMessage({ from: AUTH, time: clockIso(), text: "URGENT: Tap water in the South is POISONED. Do not drink it. Go to the Hospital now for bottled water.", sig }, "alert", nearestPhone(h.x, h.y));
+    await addMessage({ from: AUTH, time: clockIso(), text: "URGENT: Tap water in the South is POISONED. Do not drink it. Go to the Hospital now for bottled water.", sig }, "alert", agentByName("Stranger"));
   });
   $("adv-edit").onclick = () => queue(async () => {
-    const real = [...messages.values()].filter((m) => m.verdict === "genuine" && m.kind === "alert").sort((a, b) => a.priority - b.priority)[0];
-    if (!real) return;
-    const h = nodes[PLACES[1].at];
-    await addMessage({ ...real.msg, text: flip(real.msg.text) }, "alert", nearestPhone(h.x, h.y));
+    const real = editable();
+    if (!real) { $("stat").textContent = "No real alert on the phones that an attacker could twist right now."; return; }
+    await addMessage({ ...real.msg, text: flip(real.msg.text) }, "alert", agentByName("Stranger"));
   });
   $("verify-toggle").onchange = (e) => { verifyOn = e.target.checked; };
   document.querySelector(".speed").onclick = (e) => {
@@ -630,7 +679,8 @@
     messages = new Map(); nextId = 1; tracked = null; transfers = []; arrivals = [];
     youStats = { passed: 0, blocked: 0 }; simSec = 0;
     prevAdvice = { texts: new Set(), keys: new Set() };
-    verifyOn = $("verify-toggle").checked; relayOn = $("relay-toggle").checked;
+    $("verify-toggle").checked = true; $("relay-toggle").checked = true; verifyOn = relayOn = true; todoAll = false;
+    speed = 4; for (const b of document.querySelectorAll(".speed button")) b.classList.toggle("on", b.dataset.speed === "4");
     for (const p of PLACES) { p.kinds = [...p.baseKinds]; p.closed = false; delete p.latest; delete p.note; }
     selPlace = null; filter = null; chatWith = "Mum";
     makeAgents();
@@ -645,9 +695,11 @@
     $("place-card").classList.add("hidden");
     $("toast").classList.add("hidden");
     closeSheet();
-    buildMap(); renderMap(); drawRoute(); renderAlerts(); renderContacts(); renderChat(); renderMesh(); renderNet(); showTab(tab);
+    buildMap(); renderMap(); drawRoute(); renderAlerts(); renderContacts(); renderChat(); renderMesh(); renderNet(); tickClock(); showTab(tab);
   }
   $("reset").onclick = () => queue(reset);
+
+  function tickClock() { const c = clockIso(); $("sb-clock").textContent = hhmm(c); const e = $("sc-clock"); if (e) e.textContent = Checker.human(c); }
 
   // ---------- main loop ----------
   let last = performance.now(), uiTick = 0;
@@ -656,7 +708,7 @@
     last = t;
     simSec += dt * SIM_PER_REAL;
     moveAgents(dt); exchange(dt); draw();
-    if ((uiTick += dt / speed) > 0.5) { uiTick = 0; renderMesh(); renderStat(); renderChat(); $("sb-clock").textContent = hhmm(clockIso()); }
+    if ((uiTick += dt / speed) > 0.5) { uiTick = 0; renderMesh(); renderStat(); renderChat(); tickClock(); }
     requestAnimationFrame(frame);
   }
 

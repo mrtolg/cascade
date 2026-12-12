@@ -1,69 +1,108 @@
-// Plain-language message checker. People paste or type whatever they heard, in their own words:
-// a shared alert with its check code, a forwarded text, or just "someone said the water is poisoned".
+// Plain-language message checker. People type or paste whatever they heard, in their own words:
+// a shared alert with its security code, a forwarded text, a rumour, a question, or a need ("I need a doctor").
 // Runs on the phone with no network: signatures via AlertSig, meaning via word matching
 // against the verified alerts this phone already holds.
 (function () {
   const TOPICS = {
-    water: ["water", "tap", "drink", "drinking", "bowser", "boil", "bottled", "reservoir"],
-    medical: ["hospital", "a&e", "doctor", "injury", "injured", "injuries", "first aid", "medical", "medication", "casualty"],
+    water: ["water", "tap", "drink", "drinking", "bowser", "boil", "bottled", "reservoir", "thirsty"],
+    medical: ["hospital", "a&e", "doctor", "nurse", "injury", "injured", "injuries", "first aid", "medical", "medication", "medicine", "insulin", "casualty", "hurt", "sick"],
     "999": ["999", "police", "ambulance", "ambulances", "emergency post", "fire crew"],
     power: ["power", "electric", "electricity", "charging", "charge", "heat", "heating", "blackout", "generator"],
-    food: ["food", "supermarket", "supermarkets", "shop", "shops", "tesco", "eat", "bread"],
-    money: ["cash", "card", "cards", "atm", "bank", "money", "pay", "payment", "payments"],
-    travel: ["petrol", "fuel", "train", "trains", "traffic", "road", "roads", "drive", "bus", "bridge"],
-    shelter: ["shelter", "rest centre", "rest center", "evacuate", "evacuation", "refuge"],
+    food: ["food", "supermarket", "supermarkets", "shop", "shops", "tesco", "eat", "bread", "hungry"],
+    money: ["cash", "card", "cards", "atm", "bank", "money", "payment", "payments"],
+    fuel: ["petrol", "fuel", "forecourt", "diesel"],
+    trains: ["train", "trains", "rail", "railway"],
+    roads: ["traffic", "road", "roads", "junction", "drive", "bus", "bridge"],
+    shelter: ["shelter", "rest centre", "rest center", "rest centres", "evacuate", "evacuation", "refuge"],
     comms: ["phone", "phones", "signal", "network", "internet", "mobile"],
   };
-  const NEG = ["poison", "poisoned", "contaminated", "unsafe", "not safe", "dangerous", "closed", "shut", "toxic",
-    "do not drink", "don't drink", "explosion", "radiation", "gas leak", "not running", "no fuel", "evacuate now", "stopped", "down"];
-  const POS = ["is safe", "are safe", "safe to drink", "open", "working", "available", "running", "free"];
-  const PRESSURE = [
-    [/\burgent\b|\bnow!|!!/i, "Pushes you to act fast. Real alerts are calm and specific."],
-    [/share|forward|tell everyone|send (this )?to/i, "Asks you to pass it on. Real council alerts reach every phone without your help."],
-    [/my (friend|cousin|uncle|aunt|mate)|someone (said|told)|i heard|people are saying/i, "Second-hand: nobody names where it came from."],
-    [/\b(council|government|official|nhs|police)\b/i, "Says it is official. Official alerts always come with a check code and get a green tick in this app."],
+  // What counts as "bad" or "good" news, per subject. Checked phrase by phrase, negatives first.
+  const LEX = {
+    water: { neg: ["poison", "poisoned", "contaminated", "unsafe", "not safe", "toxic", "do not drink", "don't drink", "dont drink", "stopped", "dirty", "not drinkable"],
+             pos: ["safe to drink", "is safe", "fine", "ok to drink", "okay to drink", "clean", "drinkable", "can drink"] },
+    medical: { neg: ["closed", "shut", "not open", "no doctors", "is full"], pos: ["open", "working"] },
+    "999": { neg: ["not getting through", "not working", "not running", "no ambulances", "down", "delayed"], pos: ["working", "getting through", "running normally", "are running"] },
+    power: { neg: ["no power", "power cut", "power is out", "blackout"], pos: ["power is back", "back on", "restored", "has power"] },
+    food: { neg: ["closed", "empty", "no food", "shut"], pos: ["open", "has food", "free food"] },
+    money: { neg: ["down", "not working", "cash only"], pos: ["working", "cards work", "accepting cards"] },
+    fuel: { neg: ["no fuel", "out of fuel", "run dry", "empty"], pos: ["has fuel", "have fuel", "got fuel", "fuel again"] },
+    trains: { neg: ["no trains", "not running", "cancelled"], pos: ["trains are running", "running again", "trains are on"] },
+    roads: { neg: ["are off", "closed", "blocked", "down"], pos: ["working", "open", "clear"] },
+    shelter: { neg: ["closed", "full", "shut"], pos: ["open"] },
+    comms: { neg: ["down", "no signal"], pos: ["is back", "working"] },
+  };
+  // "I need …" → where to go. kind is a map category; sos means send an SOS.
+  const NEEDS = [
+    ["sos", ["help", "sos", "emergency", "trapped", "attack", "attacked", "999", "fire", "dying", "unconscious", "not breathing"]],
+    ["medical", ["doctor", "nurse", "insulin", "medicine", "medication", "injured", "hurt", "bleeding", "pregnant", "sick", "ill", "a&e", "hospital", "first aid", "broken"]],
+    ["water", ["water", "thirsty", "drink"]],
+    ["shelter", ["cold", "warm", "heat", "sleep", "shelter", "charge", "charging", "battery", "power", "somewhere to stay"]],
+    ["food", ["food", "hungry", "eat"]],
   ];
+  const PRESSURE = [
+    [/\burgent\b|!!|\bnow!/i, "Pushes you to act fast. Real alerts are calm and specific."],
+    [/\bshare\b|forward|tell everyone|send (this )?to|pass it on/i, "Asks you to pass it on. Real alerts reach every phone without your help."],
+    [/my (friend|cousin|uncle|aunt|mate|neighbour)|someone (said|told)|i heard|\bheard\b|people are saying|they say/i, "Second-hand: nobody names where it came from."],
+    [/\b(council|government|official|nhs|police)\b/i, "Says it is official. Official alerts come with a security code and get a green tick in this app."],
+  ];
+  const BIG = { genuine: "TRUE", matches: "TRUE", answer: "ANSWER", help: "WHERE TO GO", partial: "PARTLY TRUE", changed: "CHECK THE ORIGINAL",
+    unconfirmed: "NOT CONFIRMED", contradicts: "FALSE", forged: "FALSE", empty: "" };
 
   const norm = (s) => s.toLowerCase().replace(/[’']/g, "'").replace(/[^a-z0-9&'+ ]+/g, " ").replace(/\s+/g, " ").trim();
   const words = (s) => norm(s).split(" ").filter(Boolean);
-  const has = (txt, list) => list.filter((w) => (" " + norm(txt) + " ").includes(" " + w + " ") || (w.length > 5 && norm(txt).includes(w)));
+  const STOP = new Set("the a an is are and or of in at to for on it its this that be was were has have by with from".split(" "));
+  const content = (s) => words(s).filter((w) => !STOP.has(w));
+  const hit = (txt, list) => { const t = " " + norm(txt) + " "; return list.filter((w) => t.includes(" " + w + " ") || (w.length > 5 && t.includes(w))); };
 
-  function topicsOf(txt) { return Object.keys(TOPICS).filter((t) => has(txt, TOPICS[t]).length); }
-  function polarity(txt) {
-    let t = " " + norm(txt) + " ";
-    let neg = 0;
-    for (const w of NEG) if (t.includes(" " + w + " ") || (w.length > 6 && t.includes(w))) { neg++; t = t.split(w).join(" "); }
-    const pos = POS.filter((w) => t.includes(" " + w + " ") || t.includes(w)).length;
+  function topicsOf(txt) { return Object.keys(TOPICS).filter((t) => hit(txt, TOPICS[t]).length); }
+  function tpol(txt, topic) {
+    const L = LEX[topic]; if (!L) return 0;
+    let t = " " + norm(txt) + " ", neg = 0;
+    for (const w of L.neg) if (t.includes(" " + w + " ") || (w.length > 6 && t.includes(w))) { neg++; t = t.split(w).join(" "); }
+    let pos = 0;
+    for (const w of L.pos) if (t.includes(" " + w + " ") || (w.length > 6 && t.includes(w))) pos++;
     return neg > pos ? -1 : pos > neg ? 1 : 0;
   }
+  // Compare two texts subject by subject: -1 = they disagree, 1 = they agree, 0 = nothing to compare.
+  function stance(a, b) {
+    const shared = topicsOf(a).filter((t) => topicsOf(b).includes(t));
+    let agree = false;
+    for (const t of shared) { const x = tpol(a, t), y = tpol(b, t); if (x && y && x !== y) return -1; if (x && y && x === y) agree = true; }
+    return agree ? 1 : 0;
+  }
 
-  // Accepts JSON, the "From: / Sent: / Check code:" share format, or plain words.
+  // Accepts JSON, the shared alert format (with any lines before it), or plain words.
   function parse(input) {
-    const raw = input.trim();
+    const raw = (input || "").trim();
     if (raw.startsWith("{")) {
-      try { const j = JSON.parse(raw); if (j && typeof j.text === "string") return { from: j.from, time: j.time, text: j.text, sig: j.sig, form: "message" }; } catch { /* fall through to text */ }
+      try { const j = JSON.parse(raw); if (j && typeof j.text === "string") return { from: j.from, time: j.time, text: j.text, sig: j.sig, form: "message" }; } catch { /* treat as text */ }
     }
     const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const start = lines.findIndex((l) => /^from\s*:/i.test(l));
+    if (start < 0) return { form: "text", text: lines.join(" ").replace(/\s+/g, " ") };
     const out = { form: "text" }, rest = [];
-    for (const l of lines) {
+    let inCode = false;
+    for (const l of lines.slice(start)) {
       let m;
-      if ((m = l.match(/^from\s*:\s*(.+)$/i))) out.from = m[1].trim();
-      else if ((m = l.match(/^(sent|time)\s*:\s*(\S+)$/i))) out.time = m[2].trim();
-      else if ((m = l.match(/^(check code|code|sig)\s*:\s*(\S+)$/i))) out.sig = m[2].trim();
+      if ((m = l.match(/^from\s*:\s*(.+)$/i))) { out.from = m[1].trim(); inCode = false; }
+      else if (/^(sent|time)\s*:/i.test(l)) { m = l.match(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ/); if (m) out.time = m[0]; inCode = false; }
+      else if ((m = l.match(/^(security code|check code|code|sig)\s*:\s*(.*)$/i))) { out.sig = m[2].replace(/\s+/g, ""); inCode = true; }
+      else if (inCode && /^[A-Za-z0-9+/=\s]+$/.test(l)) out.sig += l.replace(/\s+/g, "");
       else if (/^dead drop alert$/i.test(l)) continue;
-      else rest.push(l);
+      else { inCode = false; if (!out.sig) rest.push(l); }
     }
-    out.text = rest.join(" ");
+    out.text = rest.join(" ").replace(/\s+/g, " ");
     if (out.from && out.time && out.sig) out.form = "message";
     return out;
   }
 
-  function shareText(m) { return `DEAD DROP ALERT\nFrom: ${m.from}\nSent: ${m.time}\n${m.text}\nCheck code: ${m.sig}`; }
+  const human = (iso) => { const d = new Date(iso); return isNaN(d) ? iso : `${d.getUTCDate()} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getUTCMonth()]} ${iso.slice(11, 16)}`; };
+  function shareText(m) { return `DEAD DROP ALERT\nFrom: ${m.from}\nSent: ${human(m.time)} (${m.time})\n${m.text}\nSecurity code: ${m.sig}`; }
 
   // Word-level diff (LCS). Returns HTML: official words removed in <del>, new words in <ins>.
   function diff(official, claim, esc) {
     const a = official.split(/\s+/), b = claim.split(/\s+/);
-    const A = a.map((w) => norm(w)), B = b.map((w) => norm(w));
+    const A = a.map(norm), B = b.map(norm);
     const L = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
     for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--)
       L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
@@ -73,56 +112,89 @@
       else if (j < b.length && (i >= a.length || L[i][j + 1] >= L[i + 1][j])) { out.push(`<ins>${esc(b[j])}</ins>`); j++; changes++; }
       else { out.push(`<del>${esc(a[i])}</del>`); i++; changes++; }
     }
-    return { html: out.join(" "), changes, common: L[0][0], score: (2 * L[0][0]) / (A.length + B.length) };
+    return { html: out.join(" "), changes, score: (2 * L[0][0]) / (A.length + B.length) };
+  }
+  // Same words as a verified alert, or a straight quote from one (case, punctuation and spacing ignored)?
+  function quoteOf(claim, genuine) {
+    const c = norm(claim), cw = content(claim);
+    for (const k of genuine) {
+      const t = norm(k.msg.text);
+      if (c === t || (c.length >= 12 && t.includes(c))) return k;
+      if (cw.length >= 3) { const tw = new Set(content(k.msg.text)); if (cw.every((w) => tw.has(w)) && stance(claim, k.msg.text) >= 0) return k; }
+    }
+    return null;
+  }
+  function needOf(txt) {
+    const w = words(txt);
+    const asks = w.length <= 3 || /\b(need|needs|looking for|where (can|do|should) (i|we)|where is the nearest|(am|is|are) (hurt|injured|bleeding|sick|ill|cold|hungry|thirsty|trapped))\b/i.test(txt) || /^(help|sos)\b/i.test(norm(txt));
+    if (!asks) return null;
+    for (const [need, list] of NEEDS) if (hit(txt, list).length) return need;
+    return null;
   }
 
   // known: [{ msg:{from,time,text,sig}, verdict }] the messages on this phone.
   async function check(input, known, esc) {
+    const r = await check0(input, known, esc);
+    r.big = BIG[r.status];
+    return r;
+  }
+  async function check0(input, known, esc) {
     const p = parse(input);
-    if (!p.text || words(p.text).length < 2) return { status: "empty", title: "Type or paste what you heard", explain: "A few words are enough, for example: the tap water in the South is poisoned." };
+    if (!p.text || !words(p.text).length) return { status: "empty", title: "Type or paste what you heard", explain: "A few words are enough, for example: someone said the tap water is poisoned. Or say what you need: I need a doctor." };
     const genuine = known.filter((k) => k.verdict === "genuine");
-    const flags = PRESSURE.filter(([re]) => re.test(p.text)).map(([, why]) => why);
-    let best = null;
-    for (const k of genuine) { const d = diff(k.msg.text, p.text, esc); if (!best || d.score > best.d.score) best = { k, d }; }
+    const flags = PRESSURE.filter(([re]) => re.test(input)).map(([, why]) => why);
+    const about = (txt) => { const tops = topicsOf(txt); return genuine.filter((k) => topicsOf(k.msg.text).some((t) => tops.includes(t))).sort((x, y) => (x.msg.time < y.msg.time ? 1 : -1)).slice(0, 3); };
 
-    // 1. It carries a check code: the maths decides.
+    // 1. It carries a security code: the maths decides.
     if (p.form === "message") {
       const v = await AlertSig.verify(p);
-      if (v.status === "genuine") return { status: "genuine", title: "Genuine council alert", explain: v.reason, parsed: p, flags: [] };
+      if (v.status === "genuine") return { status: "genuine", title: "Genuine official alert", explain: v.reason, parsed: p, flags: [] };
+      const same = genuine.find((k) => k.msg.from === p.from && norm(k.msg.text) === norm(p.text));
+      if (same) return { status: "matches", title: "Matches a verified alert", explain: "The words are exactly those of a verified alert this phone holds. The security code was damaged in copying, so trust this phone's copy below.", related: [same], flags: [] };
       if (v.status === "forged") {
-        const near = best && best.d.score > 0.5 ? best : null;
-        return { status: "forged", title: "Fake: the check code does not match", explain: v.reason, parsed: p, flags,
-          diff: near && near.d.changes ? { html: near.d.html, of: near.k } : null };
+        let best = null;
+        for (const k of genuine) { const d = diff(k.msg.text, p.text, esc); if (!best || d.score > best.d.score) best = { k, d }; }
+        const near = best && best.d.score > 0.5 && best.d.changes ? best : null;
+        return { status: "forged", title: near ? "Fake: a real alert with words changed" : "Fake: the security code does not match", explain: v.reason, parsed: p, flags,
+          diff: near ? { html: near.d.html, of: near.k } : null, related: near ? [near.k] : about(p.text) };
       }
-      // signed by someone we don't know: fall through to meaning check
+      // signed by someone this phone doesn't know: judge it by its meaning below
     }
 
-    // 2. Same words as a verified alert (typed or copied without the code)?
-    if (best && best.d.score >= 0.97) return { status: "matches", title: "Matches a verified council alert", explain: `These are the words of the council alert sent at ${best.k.msg.time.slice(11, 16)}, and this phone holds the signed original.`, related: [best.k], flags: [] };
+    // 2. Someone saying what they need.
+    const need = needOf(p.text);
+    if (need) return { status: "help", need, title: need === "sos" ? "Get help now" : "Here's where to go", explain: need === "sos" ? "Send an SOS: it reaches the emergency post at the Fire Station through the mesh." : "Nearest open place for this, from the map stored on your phone and the latest verified alerts:", related: about(p.text), flags: [] };
+
+    // 3. Words from a verified alert, retyped or quoted.
+    const q = quoteOf(p.text, genuine);
+    if (q) return { status: "matches", title: "Matches a verified alert", explain: `This is what the alert from ${q.msg.from} at ${q.msg.time.slice(11, 16)} says. This phone holds the signed original.`, related: [q], flags: [] };
+
+    // 4. A real alert with changes.
+    let best = null;
+    for (const k of genuine) { const d = diff(k.msg.text, p.text, esc); if (!best || d.score > best.d.score) best = { k, d }; }
     if (best && best.d.score >= 0.6) {
-      const flipped = polarity(best.k.msg.text) !== polarity(p.text);
-      return { status: flipped ? "contradicts" : "changed", title: flipped ? "Someone changed the meaning of a real alert" : "A real alert, but the words were changed",
-        explain: flipped ? "It copies a genuine council alert but says the opposite. Trust the original below." : "It looks like a genuine council alert with some words changed. Trust the original below.",
+      const flipped = stance(best.k.msg.text, p.text) < 0;
+      return { status: flipped ? "contradicts" : "changed", title: flipped ? "Someone changed the meaning of a real alert" : "Close to a real alert, but reworded",
+        explain: flipped ? "It copies a verified alert but says the opposite. Trust the original below." : "It looks like a verified alert with some words changed. Act on the original below.",
         diff: { html: best.d.html, of: best.k }, related: [best.k], flags };
     }
 
-    // 3. Different words: what do verified alerts say about the same subject?
-    const tops = topicsOf(p.text);
-    const related = genuine.filter((k) => topicsOf(k.msg.text).some((t) => tops.includes(t)))
-      .sort((x, y) => (x.msg.time < y.msg.time ? 1 : -1)).slice(0, 3);
-    const isQuestion = /\?\s*$/.test(p.text) || /^(is|are|can|could|should|where|what|when|how|do|does|will|any)\b/i.test(p.text.trim());
-    if (isQuestion) return related.length
-      ? { status: "answer", title: "Here's what the council says", explain: "Verified alerts on this phone about the same subject, newest first:", related, flags: [], topics: tops }
-      : { status: "unconfirmed", title: "No official word on this yet", explain: "The council hasn't sent an alert about this. Check again after the next update, or ask at a rest centre.", related, flags: [], topics: tops };
-    const pol = polarity(p.text);
-    const against = related.find((k) => polarity(k.msg.text) !== 0 && pol !== 0 && polarity(k.msg.text) !== pol);
-    if (against) return { status: "contradicts", title: "Contradicts a verified council alert", explain: "No official alert says this, and a verified alert says otherwise. Treat it as a rumour and don't pass it on.", related: [against, ...related.filter((k) => k !== against)], flags, topics: tops };
-    const along = related.find((k) => pol !== 0 && polarity(k.msg.text) === pol);
-    if (along) return { status: "partial", title: "Partly confirmed", explain: "A verified alert says something similar, but not in these words. Act on the official wording below, not on the version you heard.", related: [along, ...related.filter((k) => k !== along)], flags, topics: tops };
+    // 5. A question: answer from verified alerts.
+    const related = about(p.text);
+    if (/\?\s*$/.test(p.text) || /^(is|are|can|could|should|where|what|when|how|do|does|will|any)\b/i.test(p.text.trim()))
+      return related.length
+        ? { status: "answer", title: "Here's what the official alerts say", explain: "Verified alerts on this phone about the same subject, newest first:", related, flags: [] }
+        : { status: "unconfirmed", title: "No official word on this yet", explain: "No official alert covers this yet. Check again after the next update, or ask at a rest centre.", related, flags: [] };
+
+    // 6. A claim: does any verified alert on the same subject agree or disagree?
+    const against = related.find((k) => stance(k.msg.text, p.text) < 0);
+    if (against) return { status: "contradicts", title: "Contradicts a verified alert", explain: "A verified alert on the same subject says otherwise. Treat this as a rumour and don't pass it on.", related: [against, ...related.filter((k) => k !== against)], flags };
+    const along = related.find((k) => stance(k.msg.text, p.text) > 0);
+    if (along) return { status: "partial", title: "Partly confirmed", explain: "A verified alert says something similar, but not in these words. Act on the official wording below, not on the version you heard.", related: [along, ...related.filter((k) => k !== along)], flags };
     return { status: "unconfirmed", title: related.length ? "Not confirmed by any official alert" : "Nothing official about this yet",
-      explain: related.length ? "No verified alert says this. Here is what the council has said on the same subject." : "No verified alert covers this. Don't act on it or pass it on until the council confirms it.",
-      related, flags, topics: tops };
+      explain: related.length ? "No verified alert says this. Here is what has been said officially on the same subject. Don't pass it on until it is confirmed." : "No verified alert covers this. Don't act on it or pass it on until it is confirmed.",
+      related, flags };
   }
 
-  window.Checker = { check, parse, shareText, topicsOf, polarity };
+  window.Checker = { check, parse, shareText, human, topicsOf, tpol, stance };
 })();

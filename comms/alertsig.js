@@ -13,6 +13,12 @@
       x: "AWMNCRSZ0E8CWjL7wemCmfQEc9jyeKZd-XkYHLwVkYs",
       y: "9Ynm9Ip2qYhpQt_Oevzm2bL4X03_-Ap90LhotPj8q_4",
     },
+    // Second, independent signer: if Town Hall or the council key is lost, the fire service can still issue alerts.
+    "Fire & Rescue Service": {
+      kty: "EC", crv: "P-256",
+      x: "Uh62N_vkcbI_-m_2QJY9gDz9xpC3EjamUp7I7l1W3Aw",
+      y: "DRkwvf-m9vYA2TLcgczRZV1rX4fK5HZnv--UybChLH8",
+    },
   };
 
   // DEMO ONLY: in real life this key never leaves the authority's hardware token.
@@ -21,6 +27,10 @@
     x: "AWMNCRSZ0E8CWjL7wemCmfQEc9jyeKZd-XkYHLwVkYs",
     y: "9Ynm9Ip2qYhpQt_Oevzm2bL4X03_-Ap90LhotPj8q_4",
     d: "5oYHLvOcAMfmjsVQdpcbQIWvzKvO-K1T3VeMhn50Yto",
+  };
+  const DEMO_PRIVATE = {
+    "Council Emergency Cell": DEMO_AUTHORITY_PRIVATE,
+    "Fire & Rescue Service": { kty: "EC", crv: "P-256", x: "Uh62N_vkcbI_-m_2QJY9gDz9xpC3EjamUp7I7l1W3Aw", y: "DRkwvf-m9vYA2TLcgczRZV1rX4fK5HZnv--UybChLH8", d: "eH-8DVLcnjWXXa1T-EoXnZdeV-Do2Nflr0nd6QOPnv4" },
   };
 
   const enc = new TextEncoder();
@@ -48,7 +58,7 @@
       : { status: "forged", reason: `Claims to be from ${m.from} but the signature does not match. Forged or edited: do not act on it or pass it on.` };
   }
 
-  async function sign(m, privateJwk = DEMO_AUTHORITY_PRIVATE) {
+  async function sign(m, privateJwk = DEMO_PRIVATE[m.from] || DEMO_AUTHORITY_PRIVATE) {
     const key = await subtle.importKey("jwk", privateJwk, ALG, false, ["sign"]);
     const sig = await subtle.sign(SIGN, key, payload(m));
     return { from: m.from, time: m.time, text: m.text, sig: toB64(sig) };
@@ -67,5 +77,5 @@
     return groups.join(" ");
   }
 
-  window.AlertSig = { TRUSTED, DEMO_AUTHORITY_PRIVATE, verify, sign, fingerprint };
+  window.AlertSig = { TRUSTED, DEMO_AUTHORITY_PRIVATE, DEMO_PRIVATE, verify, sign, fingerprint };
 })();

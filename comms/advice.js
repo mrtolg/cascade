@@ -11,7 +11,8 @@
   }
   const fmtT = (t) => `T+${Math.floor(t)}h${t % 1 ? String(Math.round((t % 1) * 60)).padStart(2, "0") : ""}`;
 
-  function commsDead(st) { return ["exch", "mastN", "mastS"].every((id) => OUT.includes(st[id].s)); }
+  // Phones lose signal and data when both mast groups are out (the exchange only carries landlines and backhaul).
+  function commsDead(st) { return ["mastN", "mastS"].every((id) => OUT.includes(st[id].s)); }
 
   // Each item: { key (one per service, newer advice replaces older), topic, priority (1 = life-safety), text, place (where to go), effects: { placeId: {closed, add:[kinds], note} } }
   function adviceFor(st) {
@@ -43,13 +44,13 @@
     const north = out("subN"), south = out("subS");
     if (north || south) {
       const where = north && south ? "across the city" : north ? "in the North" : "in the South";
-      add({ key: "power", topic: "power", priority: 2, text: `No power ${where}. Rest centres with heat and phone charging: Town Hall (North) and St Anne's School (South).`, place: "townhall", effects: { townhall: { add: ["shelter"] }, school: { add: ["shelter"] } } });
+      add({ key: "power", topic: "power", priority: 2, text: `No power ${where}. Rest centres with heat and phone charging: Town Hall (North) and St Anne's School (South).`, place: "@shelter", effects: { townhall: { add: ["shelter"] }, school: { add: ["shelter"] } } });
     }
 
     // Money, food, fuel, travel
     if (out("pay") && out("atm")) add({ key: "money", topic: "money", priority: 3, text: "Card payments and cash machines are down. Shops that are open take cash only.", place: null });
     else if (out("pay")) add({ key: "money", topic: "money", priority: 3, text: "Card payments are down. Shops take cash only.", place: null });
-    if (out("shops")) add({ key: "food", topic: "food", priority: 2, text: "Supermarkets are closed. Food and hot drinks are available at the rest centres.", place: "townhall" });
+    if (out("shops")) add({ key: "food", topic: "food", priority: 2, text: "Supermarkets are closed. Food and hot drinks are available at the rest centres.", place: "@shelter" });
     else if (cap("shops") < 0.8) add({ key: "food", topic: "food", priority: 3, text: "Supermarkets are open but short of stock and taking cash only. Buy only what you need.", place: null });
     if (out("petrol")) add({ key: "petrol", topic: "travel", priority: 3, text: "Petrol stations have no fuel. Do not drive unless it is an emergency.", place: null });
     if (out("traffic")) add({ key: "traffic", topic: "travel", priority: 3, text: "Traffic lights are off. Treat every junction as give-way. Walk where you can.", place: null });
