@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CASCADE · device preview</title>
+<link rel="icon" href="icons/icon-192.png">
+<style>
+  :root { --bg: #1f2128; --bar: #111216; --pill: #1b1d23; --text: #e6e9ee; --muted: #8a94a3; --line: #2c2f38; --accent: #3d6cff; --red: #ff4d4f; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, "Segoe UI", sans-serif; display: flex; flex-direction: column; overflow: hidden; }
+
+  /* toolbar, after Roblox Studio's device emulator: device on the left, modes, then run options */
+  .bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--bar); border-bottom: 2px solid var(--accent); flex-wrap: wrap; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; background: var(--pill); border: 1px solid var(--line); border-radius: 999px; padding: 0 12px; height: 36px; color: var(--text); }
+  .pill select { background: transparent; color: inherit; border: 0; font: inherit; font-weight: 600; outline: none; cursor: pointer; padding-right: 4px; }
+  .pill select option { background: #1b1d23; }
+  .icon { width: 36px; height: 36px; display: inline-grid; place-items: center; background: transparent; border: 1px solid transparent; border-radius: 8px; color: var(--muted); cursor: pointer; }
+  .icon:hover { background: var(--pill); color: var(--text); }
+  .icon.on { color: #fff; background: var(--pill); border-color: var(--line); }
+  .icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .spacer { flex: 1; }
+  .size { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .brand { font: 700 14px ui-monospace, Consolas, monospace; letter-spacing: 3px; color: var(--red); margin: 0 6px; }
+
+  .stage { flex: 1; min-height: 0; display: grid; place-items: center; padding: 18px; overflow: hidden; }
+  .stage > iframe { align-self: stretch; justify-self: stretch; }
+  .device { position: relative; background: #000; box-shadow: 0 30px 70px #000a; }
+  .screen { position: relative; overflow: hidden; background: #0b0d10; }
+  .screen iframe { border: 0; display: block; transform-origin: 0 0; }
+  .notch { position: absolute; background: #000; z-index: 2; }
+  .laptop-base { height: 14px; background: linear-gradient(#3a3f4a, #1a1d24); border-radius: 0 0 16px 16px; margin: 0 -44px; }
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <label class="pill" title="Device">
+    <svg width="14" height="18" viewBox="0 0 14 18" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="1.5" y="1" width="11" height="16" rx="2.5"/></svg>
+    <select id="device"></select>
+  </label>
+  <button class="icon" data-kind="full" title="Full app on this screen"><svg viewBox="0 0 24 24"><path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/></svg></button>
+  <button class="icon" data-kind="phone" title="Phones"><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></button>
+  <button class="icon" data-kind="tablet" title="Tablets"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M11 17.5h2"/></svg></button>
+  <button class="icon" data-kind="laptop" title="Laptop / projector"><svg viewBox="0 0 24 24"><rect x="4.5" y="5" width="15" height="10" rx="1.5"/><path d="M2.5 18.5h19"/></svg></button>
+  <button class="icon" id="rotate" title="Rotate"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.5"/><path d="M20 4v4.5h-4.5"/><path d="M20 12a8 8 0 0 1-13.7 5.6L4 15.5"/><path d="M4 20v-4.5h4.5"/></svg></button>
+  <span class="size" id="size"></span>
+  <span class="spacer"></span>
+  <span class="brand">CASCADE</span>
+  <label class="pill" title="Page to show">
+    <select id="page">
+      <option value="index.html">Simulator</option>
+      <option value="comms/going-dark.html">Going Dark</option>
+      <option value="comms/verify.html">Verify an alert</option>
+      <option value="comms/groundtruth.html">GroundTruth</option>
+      <option value="comms/gt-lab.html">GroundTruth lab</option>
+    </select>
+  </label>
+  <label class="pill" title="Moment to show">
+    <select id="moment">
+      <option value="">Start</option>
+      <option value="scenario=storm&t=18&tab=fix&fixes=best" selected>Storm · T+18h · fixes on</option>
+      <option value="scenario=vendor&t=10&tab=weak">Supply-chain attack · weak spots</option>
+      <option value="scenario=blackout&t=30&tab=score">Blackout · scorecard</option>
+      <option value="scenario=exch-flood&t=6&tab=node&node=hosp">Exchange flood · hospital</option>
+    </select>
+  </label>
+  <button class="icon" id="reload" title="Reload app"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6L20 8.5"/><path d="M20 4v4.5h-4.5"/></svg></button>
+  <a class="icon" id="open" title="Open the app full screen" target="_blank"><svg viewBox="0 0 24 24"><path d="M14 4h6v6"/><path d="M20 4l-8 8"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a>
+</div>
+
+<div class="stage" id="stage"></div>
+
+<script>
+  // CSS-pixel sizes in portrait. bezel/radius in device px.
+  const DEVICES = [
+    { name: "Full app (this screen)", kind: "full", w: 0, h: 0, r: 0, bezel: 0, notch: null, fixed: true },
+    { name: "iPhone 13",        kind: "phone",  w: 390,  h: 844,  r: 46, bezel: 14, notch: "bar" },
+    { name: "iPhone SE",        kind: "phone",  w: 375,  h: 667,  r: 34, bezel: 14, notch: null },
+    { name: "Pixel 8",          kind: "phone",  w: 412,  h: 915,  r: 40, bezel: 12, notch: "dot" },
+    { name: "Galaxy S (small)", kind: "phone",  w: 360,  h: 780,  r: 36, bezel: 12, notch: "dot" },
+    { name: "iPad",             kind: "tablet", w: 820,  h: 1180, r: 30, bezel: 22, notch: null },
+    { name: "iPad mini",        kind: "tablet", w: 744,  h: 1133, r: 28, bezel: 20, notch: null },
+    { name: "Laptop 1280×720",  kind: "laptop", w: 1280, h: 720,  r: 14, bezel: 14, notch: null, fixed: true },
+    { name: "Projector 1080p",  kind: "laptop", w: 1920, h: 1080, r: 6,  bezel: 8,  notch: null, fixed: true },
+  ];
+  const $ = id => document.getElementById(id);
+  const sel = $("device"), stage = $("stage");
+  sel.innerHTML = DEVICES.map((d, i) => `<option value="${i}">${d.name}</option>`).join("");
+  let landscape = false;
+
+  function build() {
+    const d = DEVICES[+sel.value];
+    if (d.kind === "full") { // no frame: the app at this browser's real size
+      const src = pageSrc();
+      stage.innerHTML = `<iframe src="${src}" title="CASCADE" style="width:100%;height:100%;border:0;border-radius:8px;background:#0b0d10"></iframe>`;
+      $("size").textContent = `${stage.clientWidth} × ${stage.clientHeight} · full`;
+      $("open").href = src;
+      $("rotate").style.visibility = "hidden";
+      document.querySelectorAll("[data-kind]").forEach(b => b.classList.toggle("on", b.dataset.kind === "full"));
+      history.replaceState(null, "", `?d=${sel.value}`);
+      return;
+    }
+    const land = d.fixed || landscape;
+    const w = land ? Math.max(d.w, d.h) : Math.min(d.w, d.h), h = land ? Math.min(d.w, d.h) : Math.max(d.w, d.h);
+    // fit the whole device (screen + bezel) into the stage
+    const pad = 36 + (d.kind === "laptop" ? 30 : 0);
+    const s = Math.min(1, (stage.clientWidth - pad - d.bezel * 2) / w, (stage.clientHeight - pad - d.bezel * 2) / h);
+    const sw = Math.round(w * s), sh = Math.round(h * s);
+    const src = pageSrc();
+    let notch = "";
+    if (d.notch === "bar") notch = land
+      ? `<div class="notch" style="right:${d.bezel - 1}px;top:50%;transform:translateY(-50%);width:${Math.round(30 * s)}px;height:${Math.round(sh * 0.42)}px;border-radius:${Math.round(18 * s)}px 0 0 ${Math.round(18 * s)}px"></div>`
+      : `<div class="notch" style="top:${d.bezel - 1}px;left:50%;transform:translateX(-50%);height:${Math.round(30 * s)}px;width:${Math.round(sw * 0.42)}px;border-radius:0 0 ${Math.round(18 * s)}px ${Math.round(18 * s)}px"></div>`;
+    if (d.notch === "dot") { const k = Math.round(14 * s), o = d.bezel + Math.round(12 * s);
+      notch = land ? `<div class="notch" style="right:${o}px;top:50%;transform:translateY(-50%);width:${k}px;height:${k}px;border-radius:50%"></div>`
+                   : `<div class="notch" style="top:${o}px;left:50%;transform:translateX(-50%);width:${k}px;height:${k}px;border-radius:50%"></div>`; }
+    // the app's own viewport stops short of the notch, as on a real phone
+    const inset = d.notch === "bar" ? 34 : d.notch === "dot" ? 30 : 0;
+    const vw = land ? w - inset : w, vh = land ? h : h - inset;
+    const offset = land ? "" : `margin-top:${Math.round(inset * s)}px;`;
+    stage.innerHTML = `<div><div class="device" style="padding:${d.bezel}px;border-radius:${Math.round(d.r * Math.max(s, 0.6)) + d.bezel}px">${notch}
+        <div class="screen" style="width:${sw}px;height:${sh}px;border-radius:${Math.round(d.r * Math.max(s, 0.6))}px">
+          <iframe src="${src}" width="${vw}" height="${vh}" style="transform:scale(${s});${offset}" title="${d.name}"></iframe></div></div>
+        ${d.kind === "laptop" ? '<div class="laptop-base"></div>' : ""}</div>`;
+    $("size").textContent = `${w} × ${h} · ${Math.round(s * 100)}%`;
+    $("open").href = src;
+    $("rotate").style.visibility = d.fixed ? "hidden" : "visible";
+    $("rotate").classList.toggle("on", landscape && !d.fixed);
+    document.querySelectorAll("[data-kind]").forEach(b => b.classList.toggle("on", b.dataset.kind === d.kind));
+    history.replaceState(null, "", `?d=${sel.value}${landscape ? "&land=1" : ""}`);
+  }
+
+  // The moment picker only applies to the simulator.
+  function pageSrc() {
+    const page = $("page").value, q = $("moment").value;
+    $("moment").disabled = page !== "index.html";
+    return page === "index.html" && q ? `${page}?${q}` : page;
+  }
+  $("page").addEventListener("change", build);
+  sel.addEventListener("change", build);
+  $("moment").addEventListener("change", build);
+  $("reload").addEventListener("click", build);
+  $("rotate").addEventListener("click", () => { landscape = !landscape; build(); });
+  document.querySelectorAll("[data-kind]").forEach(b => b.addEventListener("click", () => {
+    sel.value = DEVICES.findIndex(d => d.kind === b.dataset.kind); build();
+  }));
+  addEventListener("resize", () => { clearTimeout(build.t); build.t = setTimeout(build, 150); });
+  const q = new URLSearchParams(location.search);
+  if (DEVICES[+q.get("d")]) sel.value = +q.get("d");
+  landscape = q.get("land") === "1";
+  build();
+</script>
+</body>
+</html>

@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d10">
+<meta name="description" content="Cascade failure simulator for a system of systems: power, telecoms, water, health, finance, transport and food.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>CASCADE · system-of-systems failure simulator</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body class="app">
+<header>
+  <div class="brand">CASCADE<span class="cursor">_</span></div>
+  <div class="tag">When one system falls, who's next? · NCSC problem book CP6</div>
+  <nav>
+    <a href="comms/going-dark.html">Going Dark</a>
+    <a href="comms/verify.html">Verify an alert</a>
+    <a href="comms/groundtruth.html">GroundTruth</a>
+    <button id="install" class="install">Install app</button>
+  </nav>
+</header>
+
+<div id="banner" class="banner hidden">
+  <strong>COMMS BLACKOUT.</strong> Phones, mobile data and emergency alerts are down.
+  <a href="comms/going-dark.html">Switch to Going Dark mode →</a>
+</div>
+
+<main>
+  <section class="graph-wrap">
+    <svg id="graph" viewBox="0 0 1000 640" preserveAspectRatio="xMidYMid meet"></svg>
+    <button id="mapZoom" class="map-zoom">Zoom map</button>
+    <div class="pan-hint">← swipe to see the whole map →</div>
+    <div id="legend" class="legend"></div>
+  </section>
+
+  <aside>
+    <div class="card top">
+      <select id="scenario" aria-label="Scenario"></select>
+      <p id="blurb" class="muted small"></p>
+    </div>
+
+    <div class="card clock">
+      <div class="clock-row">
+        <div id="clock" class="big">T+0.0h</div>
+        <div id="impactMini" class="impact-mini"></div>
+        <div class="controls">
+          <button id="play">▶ Play</button>
+          <button id="reset" title="Back to T+0">⟲</button>
+          <select id="speed" title="Playback speed">
+            <option value="120">1×</option>
+            <option value="50" selected>2×</option>
+            <option value="15">5×</option>
+          </select>
+        </div>
+      </div>
+      <input id="slider" type="range" min="0" value="0" step="1">
+      <div class="impact" title="Weighted by people served × severity: an hour without the hospital counts more than an hour without traffic lights."><b id="impactNow">0</b> <span class="muted small">of the city's services lost now (weighted)</span></div>
+      <div class="counts">
+        <span class="pill up"><b id="nUp">0</b> up</span>
+        <span class="pill degraded"><b id="nDegraded">0</b> slowed</span>
+        <span class="pill backup"><b id="nBackup">0</b> backup</span>
+        <span class="pill down"><b id="nDown">0</b> down</span>
+      </div>
+      <svg id="chart" viewBox="0 0 300 90" preserveAspectRatio="none"></svg>
+      <div class="chart-key muted small"><span class="k-impact">services lost</span> <span class="k-base">before fixes</span> <span class="k-down">down</span> <span class="k-backup">backup</span></div>
+    </div>
+
+    <nav class="tabs" role="tablist">
+      <button data-tab="fix" class="on">Fix</button>
+      <button data-tab="score">Score</button>
+      <button data-tab="weak">Weak spots</button>
+      <button data-tab="node">Node</button>
+      <button data-tab="log">Log</button>
+    </nav>
+
+    <div class="panels">
+      <div class="panel on" data-panel="fix">
+        <div class="fix-head">
+          <h3 title="Tick fixes to apply them. The saving next to each is what it alone does in this scenario.">Build resilience</h3>
+          <div class="controls"><button id="bestFixes">Pick best 3</button><button id="clearFixes">Clear</button></div>
+        </div>
+        <div id="hardSum" class="hard-sum"></div>
+        <ul id="measures"></ul>
+      </div>
+
+      <div class="panel" data-panel="score">
+        <h3>Resilience scorecard</h3>
+        <p class="muted small">This run on the team's resilience metrics. With fixes on, the grey column is the same run before them.</p>
+        <table id="score" class="score"></table>
+      </div>
+
+      <div class="panel" data-panel="weak">
+        <h3>Single points of failure</h3>
+        <p class="muted small">Each node knocked out alone for 72h: harm caused elsewhere, in service person-hours (× severity). Click to run.</p>
+        <ol id="critical"></ol>
+        <h3>Dangerous pairs (N-2)</h3>
+        <p class="muted small">Every pair knocked out together. Brighter = more damage <i>beyond</i> the two failures added up: redundancy hiding a shared weakness. Click a cell to run it.</p>
+        <svg id="heat" viewBox="0 0 300 300"></svg>
+        <div id="heatTip" class="muted small">Computing 210 pairs…</div>
+        <ol id="pairs"></ol>
+      </div>
+
+      <div class="panel" data-panel="node">
+        <h3>Selected node</h3>
+        <div id="detail" class="muted">Click a node. In any scenario, clicking also attacks it.</div>
+      </div>
+
+      <div class="panel" data-panel="log">
+        <h3>Event log</h3>
+        <ul id="log"></ul>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<footer class="muted small">
+  Fictional UK city · rings show which numbers are sourced <span class="keys-hint">· keys: space ▶ · ←/→ · 1–6 scenario · F S W N L tabs</span>
+</footer>
+
+<script src="js/data.js"></script>
+<script src="js/sim.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
