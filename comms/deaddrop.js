@@ -122,6 +122,7 @@
     const low = msg.text.toLowerCase();
     m.mentions = PLACES.filter((p) => p.match.some((s) => low.includes(s)));
     m.parent = new Map(); m.originPos = { x: origin.x, y: origin.y };
+    m.seeded = !!seeding; // already on phones when the demo starts: no recorded path
     messages.set(m.id, m);
     origin.has.add(m.id); origin.hops.set(m.id, 0);
     if (origin === you && kind !== "chat") youReceived(m, false);
@@ -162,6 +163,7 @@
       if (b.has.has(id) || b.rejected.has(id)) continue;
       const m = messages.get(id);
       if (a === you && !relayOn && m.origin !== you.id) continue;
+      if (b.name === "Stranger" && m.origin !== b.id) continue; // the attacker's phone stays out of ordinary traffic
       if (Math.random() < p) deliver(a, b, m);
     }
   }
@@ -524,13 +526,13 @@
   function newContact() {
     openSheet(`<h4>New contact</h4>
       <p class="muted small">Message anyone with DEAD DROP. No phone number or network needed: the mesh finds their phone by its ID.</p>
-      <label>Name</label><input id="nc-name" class="field" maxlength="24" placeholder="e.g. Grandad, Dr Shah, Neighbour at No. 12">
+      <label>Name</label><input id="nc-name" class="field" maxlength="24" placeholder="e.g. Grandad, Dr Shah, Neighbour at No. 12"><div id="nc-err" class="err small"></div>
       <div class="row"><button id="nc-go" class="go">Add and message</button></div>
       <p class="muted small">Tip: on the bird's-eye map you can also click any phone to message it.</p>`);
     $("nc-name").focus();
     const go = () => {
       const name = $("nc-name").value.trim().slice(0, 24);
-      if (!name || contacts.includes(name) || agentByName(name)) { $("nc-name").placeholder = "Pick a new name"; $("nc-name").value = ""; return; }
+      if (!name || contacts.includes(name) || agentByName(name)) { $("nc-err").textContent = name ? `"${name}" is already taken. Pick another name.` : "Type a name first."; return; }
       const free = agents.filter((a) => a.kind === "phone" && !a.contact && a.name !== "Stranger");
       addContact(name, free[Math.floor(Math.random() * free.length)]);
       closeSheet(); showTab("chat");
@@ -547,7 +549,7 @@
     const note = chatWith === EMERGENCY ? `<li class="note">Messages here reach the fire crew and first aid post at the Fire Station through the mesh. Use it instead of 999 while calls are down.</li>`
       : chatWith === EVERYONE ? `<li class="note pubnote">Public channel: every phone that hears it passes it on. Posts are not verified: anyone can write here.</li>` : "";
     $("chat-list").innerHTML = note + list.map((m) => {
-      const path = `<a href="#" class="pathlink" data-trace="${m.id}">path on map ›</a>`;
+      const path = m.seeded ? `arrived before you opened the app` : `<a href="#" class="pathlink" data-trace="${m.id}">path on map ›</a>`;
       if (m.fromName !== "You") return `<li class="in">${chatWith === EVERYONE ? `<b class="who">${esc(m.fromName)}</b>` : ""}${esc(m.msg.text)}<span class="st">${hhmm(m.msg.time)} · via ${you.hops.get(m.id)} hops · ${path}</span></li>`;
       const carriers = agents.filter((a) => a !== you && a.has.has(m.id)).length;
       const st = isPublic(m) ? `<span class="st ${carriers ? "ok" : ""}">${carriers ? `Reached ${carriers} device${carriers > 1 ? "s" : ""}` : "Waiting for a phone or relay in range…"} · ${path}</span>`
@@ -555,6 +557,13 @@
         : carriers ? `<span class="st">Sealed, carried by ${carriers} device${carriers > 1 ? "s" : ""}… · ${path}</span>` : `<span class="st">Waiting for a phone or relay in range…</span>`;
       return `<li class="out">${esc(m.msg.text)}${st}</li>`;
     }).join("");
+    scrollChat(list.length);
+  }
+  let chatCount = -1, chatRoom = "";
+  function scrollChat(n) {
+    if (n === chatCount && chatRoom === chatWith) return;
+    chatCount = n; chatRoom = chatWith;
+    const sc = $("chat-list").closest(".screens"); if (sc) sc.scrollTop = sc.scrollHeight;
   }
   $("chat-list").onclick = (e) => {
     const id = e.target.dataset?.trace; if (!id) return;
@@ -574,9 +583,11 @@
       ? (/safe/i.test(m.msg.text) ? "Thank God. I'm at St Anne's rest centre, they have heating. Come when you can." : "Got it love. I'm fine at St Anne's rest centre, come when you can.")
       : m.toName === EMERGENCY ? "Fire Station emergency post: your SOS is logged. A crew on foot is coming to Market St, about 15 min. Stay where you are and keep this phone on."
       : m.toName === "Ali" ? "Got your message. Walking to Town Hall to charge my phone, see you there."
-      : `${m.toName} here. Got your message. I'm OK, no signal here either. Will keep this on.`;
+      : NEWREPLY[(m.toAgent + m.id) % NEWREPLY.length];
     setTimeout(() => addMessage({ from: m.toName, time: clockIso(), text: reply }, "chat", who, { fromName: m.toName, toName: "You", toAgent: you.id }), 1200);
   }
+  const NEWREPLY = ["Got it, thanks. I'm OK here, no signal either. I'll keep this on.", "Message received! Didn't think this would work without signal. All fine here.",
+    "Thanks for checking in. We're OK, just cold. Heading to the rest centre later.", "Got your message. Is there anything you need? I have candles and a radio."];
   // Someone nearby answers your first public post once it has spread a little.
   function publicReply(m) {
     if (publicReplied || m.fromName !== "You" || !isPublic(m) || m.parent.size < 6) return;
@@ -587,7 +598,7 @@
   }
   $("compose").onsubmit = (e) => {
     e.preventDefault();
-    const t = $("compose-text").value.trim();
+    const t = $("compose-text").value.trim().slice(0, 500);
     if (!t) return;
     $("compose-text").value = "";
     sendChat(chatWith, t);
@@ -642,20 +653,21 @@
     const mins = Math.max(1, Math.round((chain[chain.length - 1].t - m.born) / 60));
     return { reached, chain, tgt, text: `${parts.join(" ")} · ${chain.length} hop${chain.length > 1 ? "s" : ""}, ${mins} min` };
   }
-  let traceIds = "";
+  let traceIds = null;
   function renderTrace(force) {
-    const recent = [...messages.values()].filter((m) => m.parent).slice(-14).reverse();
+    const recent = [...messages.values()].filter((m) => !m.seeded).slice(-14).reverse();
     const ids = recent.map((m) => m.id).join(",");
     if (force || ids !== traceIds) {
       traceIds = ids;
-      $("track-sel").innerHTML = `<option value="">Pick a message to trace…</option>` + recent.map((m) =>
+      $("track-sel").innerHTML = `<option value="">${recent.length ? "Pick a message to trace…" : "Send a message or alert, then trace it here"}</option>` + recent.map((m) =>
         `<option value="${m.id}"${m.id === tracked ? " selected" : ""}>${esc((m.kind === "chat" ? `${m.fromName} → ${m.toName}: ` : `${m.msg.from}: `) + m.msg.text).slice(0, 70)}</option>`).join("");
     }
-    if (tracked == null) { $("trace").textContent = ""; return; }
-    const m = messages.get(tracked), t = traceSummary(m);
+    const m = tracked != null && messages.get(tracked);
+    if (!m || m.seeded) { $("trace").textContent = ""; return; }
+    const t = traceSummary(m);
     $("trace").innerHTML = `<b>Path:</b> ${esc(t.text)}<br><span class="muted">Reached ${t.reached} of ${agents.length} devices. Yellow route to ${t.tgt != null ? esc(nameOf(t.tgt)) : "…"}: solid = carried by someone walking, dashed = radio hop, numbers = hand-offs, small dots = every device it reached.</span>`;
   }
-  $("track-sel").onchange = () => { const v = $("track-sel").value; if (v) traceMessage(+v); };
+  $("track-sel").onchange = () => { const v = $("track-sel").value; if (v) traceMessage(+v); else { tracked = null; mapTrail = null; renderTrace(true); drawPhoneTrail(); } };
   // Points a carrier walked between getting the message (t0, at p0) and passing it on (hop h).
   function leg(m, p0, t0, h) {
     const a = agents[h.from], pts = [{ x: p0.x, y: p0.y }];
@@ -779,7 +791,7 @@
         ctx.beginPath(); ctx.arc(a.x, a.y, 9 + Math.max(0, 8 - (simSec - a.flash) / 4), 0, 7); ctx.stroke();
       }
     }
-    if (tracked != null) drawTrail(ctx, messages.get(tracked), 1);
+    if (tracked != null && !messages.get(tracked)?.seeded) drawTrail(ctx, messages.get(tracked), 1);
   }
   function renderStat() {
     if (tracked == null) return;
@@ -867,7 +879,7 @@
     $("verify-toggle").checked = true; $("relay-toggle").checked = true; verifyOn = relayOn = true; todoAll = false;
     speed = 4; for (const b of document.querySelectorAll(".speed button")) b.classList.toggle("on", b.dataset.speed === "4");
     for (const p of PLACES) { p.kinds = [...p.baseKinds]; p.closed = false; delete p.latest; delete p.note; }
-    selPlace = null; filter = null; chatWith = "Mum"; mapTrail = null; publicReplied = false; traceIds = "";
+    selPlace = null; filter = null; chatWith = "Mum"; mapTrail = null; publicReplied = false; traceIds = null;
     contacts = ["Mum", "Ali", EMERGENCY, EVERYONE];
     makeAgents();
     // Before this moment: the council's advice for this hour already reached everyone, plus a neighbour's rumour.

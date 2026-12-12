@@ -25,8 +25,8 @@
     power: { neg: ["no power", "power cut", "power is out", "blackout"], pos: ["power is back", "back on", "restored", "has power"] },
     food: { neg: ["closed", "empty", "no food", "shut"], pos: ["open", "has food", "free food", "available"] },
     money: { neg: ["down", "not working", "cash only"], pos: ["working", "cards work", "accepting cards"] },
-    fuel: { neg: ["no fuel", "out of fuel", "run dry", "empty"], pos: ["has fuel", "have fuel", "got fuel", "fuel again"] },
-    trains: { neg: ["no trains", "not running", "cancelled"], pos: ["trains are running", "running again", "trains are on"] },
+    fuel: { neg: ["no fuel", "out of fuel", "run dry", "empty", "dont drive", "do not drive"], pos: ["has fuel", "have fuel", "got fuel", "fuel again"] },
+    trains: { neg: ["no trains", "not running", "cancelled", "no train"], pos: ["trains are running", "running again", "trains are on"] },
     roads: { neg: ["are off", "closed", "blocked", "down"], pos: ["working", "open", "clear"] },
     shelter: { neg: ["closed", "full", "shut"], pos: ["open"] },
     comms: { neg: ["down", "no signal"], pos: ["is back", "working"] },
@@ -48,18 +48,26 @@
   const BIG = { genuine: "TRUE", matches: "TRUE", answer: "ANSWER", help: "WHERE TO GO", place: "WHERE TO GO", partial: "PARTLY TRUE", changed: "CHECK THE ORIGINAL",
     unconfirmed: "NOT CONFIRMED", contradicts: "FALSE", forged: "FALSE", empty: "" };
 
-  const norm = (s) => s.toLowerCase().replace(/[’']/g, "").replace(/[^a-z0-9&+ ]+/g, " ").replace(/\s+/g, " ").trim();
+  const norm = (s) => s.toLowerCase().replace(/[’']/g, "").replace(/[^a-z0-9&+ ]+/g, " ").replace(/\bdont\b/g, "do not").replace(/\b(is|are|was|were)nt\b/g, "$1 not").replace(/\bcant\b/g, "cannot").replace(/\s+/g, " ").trim();
   const words = (s) => norm(s).split(" ").filter(Boolean);
   const STOP = new Set("the a an is are and or of in at to for on it its this that be was were has have by with from".split(" "));
   const content = (s) => words(s).filter((w) => !STOP.has(w));
   const hit = (txt, list) => { const t = " " + norm(txt) + " "; return list.filter((w) => t.includes(" " + w + " ") || (w.length > 5 && t.includes(w))); };
 
   function topicsOf(txt) { return Object.keys(TOPICS).filter((t) => hit(txt, TOPICS[t]).length); }
+  const NOTS = ["not", "no longer", "isnt", "arent", "never"];
   function tpol(txt, topic) {
     const L = LEX[topic]; if (!L) return 0;
-    let t = " " + norm(txt) + " ", neg = 0;
+    let t = " " + norm(txt) + " ";
+    // "not poisoned" means safe, "not closed" means open: swap the phrase to the other side first.
+    let flipNeg = 0, flipPos = 0;
+    for (const n of NOTS) {
+      for (const w of L.neg) if (!w.startsWith("not ") && !w.startsWith("no ") && t.includes(` ${n} ${w} `)) { flipPos++; t = t.split(` ${n} ${w} `).join(" "); }
+      for (const w of L.pos) if (t.includes(` ${n} ${w} `)) { flipNeg++; t = t.split(` ${n} ${w} `).join(" "); }
+    }
+    let neg = flipNeg;
     for (const w of L.neg) if (t.includes(" " + w + " ") || (w.length > 6 && t.includes(w))) { neg++; t = t.split(w).join(" "); }
-    let pos = 0;
+    let pos = flipPos;
     for (const w of L.pos) if (t.includes(" " + w + " ") || (w.length > 6 && t.includes(w))) pos++;
     return neg > pos ? -1 : pos > neg ? 1 : 0;
   }
@@ -68,6 +76,11 @@
   // Does a claim agree with an official text? Compares the claim with the official sentence it overlaps most.
   // -1 = they disagree (including a claim that just drops the "no"/"not"), 1 = they agree, 0 = nothing to compare.
   function stance(official, claim) {
+    const parts = sentences(claim);
+    if (parts.length > 1) { const r = parts.map((c) => stance1(official, c)); return r.includes(-1) ? -1 : r.includes(1) ? 1 : 0; }
+    return stance1(official, claim);
+  }
+  function stance1(official, claim) {
     const cw = new Set(content(claim));
     let best = null, bo = 0;
     for (const sen of sentences(official)) { const o = content(sen).filter((w) => cw.has(w)).length; if (o > bo) { bo = o; best = sen; } }
@@ -134,11 +147,14 @@
       const t = norm(k.msg.text);
       if (c === t) return k;
       if (c.length >= 12 && t.includes(c) && stance(k.msg.text, claim) >= 0) return k;
-      if (cw.length >= 3 && sentences(k.msg.text).some((sen) => { const tw = new Set(content(sen)); return cw.every((w) => tw.has(w)); }) && stance(k.msg.text, claim) >= 0) return k;
+      const ss = sentences(k.msg.text), win = ss.map((x, i) => x + " " + (ss[i + 1] || ""));
+      const inside = (list) => list.some((sen) => { const tw = new Set(content(sen)); return cw.every((w) => tw.has(w)); });
+      if (cw.length >= 3 && inside(ss) && stance(k.msg.text, claim) >= 0) return k;
+      if (cw.length >= 3 && inside(win) && stance(k.msg.text, claim) > 0) return k; // across two sentences: only if the meaning clearly agrees
     }
     return null;
   }
-  const isQuestion = (txt) => /\?\s*$/.test(txt) || /^(is|are|can|could|should|where|what|when|how|do|does|will|any)\b/i.test(txt.trim());
+  const isQuestion = (txt) => /\?\s*$/.test(txt) || (/^(is|are|can|could|should|where|what|when|how|do|does|will|any)\b/i.test(txt.trim()) && !/^(do not|dont|don't)\b/i.test(txt.trim()));
   function needOf(txt) {
     const w = words(txt);
     if (/\b(heard|said|says|saying|told|rumou?r)\b/i.test(txt)) return null; // second-hand: check it as a claim
@@ -205,7 +221,9 @@
     // 2c. "The hospital is closed": the place's state comes from verified alerts.
     if (pls.length === 1 && !isQuestion(p.text)) {
       const pl = pls[0], t = norm(p.text);
-      const saysClosed = /\b(closed|shut|not open|evacuated|destroyed|gone|full)\b/.test(t), saysOpen = !saysClosed && /\b(open|opened|working|running)\b/.test(t);
+      const neg = /\b(not|isnt|no longer|never)\b/.test(t);
+      let saysClosed = /\b(closed|shut|evacuated|destroyed|gone|full)\b/.test(t), saysOpen = !saysClosed && /\b(open|opened|working|running)\b/.test(t);
+      if (neg) [saysClosed, saysOpen] = [saysOpen, saysClosed];
       const official = genuine.filter((k) => placesIn(k.msg.text).includes(pl) || (pl.alias && norm(k.msg.text).includes(pl.alias)));
       if ((saysClosed || saysOpen) && official.length) {
         const right = saysClosed === !!pl.closed;
@@ -222,7 +240,8 @@
     let best = null;
     for (const k of genuine) { const d = diff(k.msg.text, p.text, esc); if (!best || d.score > best.d.score) best = { k, d }; }
     if (best && best.d.score >= 0.6) {
-      const flipped = stance(best.k.msg.text, p.text) < 0;
+      const st = stance(best.k.msg.text, p.text), flipped = st < 0;
+      if (st > 0 && !p.sig) return { status: "matches", title: "Says the same as a verified alert", explain: `Reworded, but it means the same as the alert from ${best.k.msg.from} at ${best.k.msg.time.slice(11, 16)}. Act on the official wording below.`, related: [best.k], flags: [] };
       return { status: flipped ? "contradicts" : "changed", title: flipped ? "Someone changed the meaning of a real alert" : "Close to a real alert, but reworded",
         explain: flipped ? "It copies a verified alert but says the opposite. Trust the original below." : "It looks like a verified alert with some words changed. Act on the original below.",
         diff: { html: best.d.html, of: best.k }, related: [best.k], flags };
@@ -241,6 +260,10 @@
     const against = related.find((k) => stance(k.msg.text, claimA) < 0);
     if (against) return { status: "contradicts", title: "Contradicts a verified alert", explain: "A verified alert on the same subject says otherwise. Treat this as a rumour and don't pass it on.", related: [against, ...related.filter((k) => k !== against)], flags };
     const along = related.find((k) => stance(k.msg.text, claimA) > 0);
+    const core = (t) => content(t).filter((w) => !/^(no|not|never|do)$/.test(w));
+    if (along && !flags.length && sentences(along.msg.text).some((sen) => { const tw = new Set(core(sen)); const c = core(p.text); return c.length && c.every((w) => tw.has(w)); }))
+      return { status: "matches", title: "Says the same as a verified alert", explain: `In other words, this is what the alert from ${along.msg.from} at ${along.msg.time.slice(11, 16)} says.`, related: [along], flags: [] };
+    if (along && flags.length) return { status: "unconfirmed", title: "Looks like a chain message", explain: "It mixes something official with claims no alert makes, and pushes you to act or share fast. Act only on the official wording below.", related: [along, ...related.filter((k) => k !== along)], flags };
     if (along) return { status: "partial", title: "Partly confirmed", explain: "A verified alert says something similar, but not in these words. Act on the official wording below, not on the version you heard.", related: [along, ...related.filter((k) => k !== along)], flags };
     return { status: "unconfirmed", title: related.length ? "Not confirmed by any official alert" : "Nothing official about this yet",
       explain: related.length ? "No verified alert says this. Here is what has been said officially on the same subject. Don't pass it on until it is confirmed." : "No verified alert covers this. Don't act on it or pass it on until it is confirmed.",

@@ -79,13 +79,13 @@ label.switch input { accent-color: var(--up); width: 16px; height: 16px; }
 .contacts { display: flex; gap: 6px; margin: 10px 0; }
 .contacts button { flex: 1; font-size: 12px; }
 .contacts button.on { border-color: var(--text); }
-.chat { list-style: none; margin: 0 0 64px; padding: 0; }
+.chat { list-style: none; margin: 0 0 10px; padding: 0; }
 .chat li { max-width: 82%; margin: 6px 0; padding: 7px 10px; border-radius: 12px; font-size: 13px; }
 .chat li.out { margin-left: auto; background: #1d3347; }
 .chat li.in { background: #1b2129; }
 .chat .st { display: block; font-size: 10px; color: var(--muted); margin-top: 3px; }
 .chat .st.ok { color: var(--up); }
-.compose { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 6px; padding: 8px 10px; background: #0d1014; border-top: 1px solid var(--line); }
+.compose { position: sticky; z-index: 2; margin: 0 -12px; bottom: 0; display: flex; gap: 6px; padding: 8px 10px; background: #0d1014; border-top: 1px solid var(--line); }
 .compose input { flex: 1; background: #1b2129; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; font: inherit; }
 #scr-chat { padding-bottom: 0; }
 
@@ -195,3 +195,7 @@ button.bad { border-color: var(--down); color: #ffd2d3; }
 .chat .pathlink { color: #ffd34d; }
 #loc-btn { padding: 4px 8px; }
 .field { width: 100%; background: #0e1115; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 8px; font: inherit; }
+.chat li { overflow-wrap: anywhere; }
+.err { color: #ff6b6e; min-height: 1em; margin-top: 4px; }
+#scr-chat:not(.hidden) { display: flex; flex-direction: column; min-height: 100%; box-sizing: border-box; }
+#scr-chat .chat { flex: 1; }
