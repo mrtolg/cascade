@@ -131,3 +131,31 @@ button.bad { border-color: var(--down); color: #ffd2d3; }
   .phone-col { position: static; }
   .phone { width: 100%; max-width: 420px; height: 82vh; min-height: 600px; border-width: 6px; border-radius: 22px; }
 }
+
+/* ---------- v2: sim link, what-to-do, checker, SOS ---------- */
+.appbar.up { background: #12202c; }
+.appbar.up .appname { color: #cfe8ff; }
+.appbar.up .appsub { color: #8fb8d8; }
+.todo { background: #10161c; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; }
+.todo-h { font-weight: 700; margin-bottom: 4px; }
+.todo-i { font-size: 12px; padding: 6px 0 6px 8px; border-top: 1px dashed var(--line); border-left: 3px solid var(--muted); margin-top: 4px; }
+.todo-i.p1 { border-left-color: var(--down); }
+.todo-i.p2 { border-left-color: var(--backup); }
+.todo-i button { display: block; margin-top: 5px; }
+.alerts li.old { opacity: 0.55; }
+.chips.ex { margin: 6px 0; }
+.diff { background: #0e1115; border-radius: 6px; padding: 8px; margin: 4px 0 8px; line-height: 1.7; }
+.diff del, .sheet .muted del { background: #2f3a2a; color: #b7f0c9; text-decoration: line-through; padding: 0 3px; border-radius: 3px; }
+.diff ins, .sheet .muted ins { background: #4a1418; color: #ffd2d3; text-decoration: none; padding: 0 3px; border-radius: 3px; font-weight: 700; }
+.rel { font-size: 12px; border-left: 3px solid var(--up); padding: 4px 8px; margin: 4px 0; background: #0f1a14; }
+.flags { margin: 4px 0; padding-left: 18px; font-size: 12px; color: #ffcf8a; }
+.row.tight { margin-top: 0; gap: 6px; }
+.row.tight button { flex: 1; }
+.sos-btn { padding: 12px; background: #3a0d10; border-color: var(--down); color: #ffd2d3; font-weight: 700; }
+.contacts button.sos { color: #ffb3b5; border-color: #6a2226; }
+.chat li.note { max-width: 100%; background: #2a0f12; color: #ffd2d3; font-size: 12px; }
+.simlink select { flex: 1; min-width: 0; }
+.simrow { align-items: center; margin: 0 0 8px; }
+.simlink input[type=range] { accent-color: var(--backup); }
+#sc-summary { margin: 4px 0 2px; }
+#sc-summary div { margin: 2px 0; }

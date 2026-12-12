@@ -19,19 +19,20 @@
   <section class="phone-col">
     <div class="phone" id="phone">
       <div class="statusbar">
-        <span>No service <b class="x">✕</b></span>
+        <span id="sb-net">No service <b class="x">✕</b></span>
         <span id="sb-mesh" class="mesh-on">MESH · 0 nearby</span>
         <span id="sb-clock">T+00:00</span>
       </div>
       <div class="appbar">
         <div class="appname">DEAD DROP</div>
-        <div class="appsub">Comms blackout · mesh mode</div>
+        <div class="appsub" id="appsub">Comms blackout · mesh mode</div>
       </div>
 
       <div class="screens">
         <!-- Alerts -->
         <div class="screen" id="scr-alerts">
-          <button class="check-btn" id="open-check">Check a message someone showed you</button>
+          <div class="todo" id="todo"></div>
+          <button class="check-btn" id="open-check">Heard something? Check if it's true</button>
           <ul class="alerts" id="alert-list"></ul>
         </div>
 
@@ -60,7 +61,7 @@
 
         <!-- Chat -->
         <div class="screen hidden" id="scr-chat">
-          <button class="safe-btn" id="safe-btn">I'm safe: tell my contacts</button>
+          <div class="row tight"><button class="safe-btn" id="safe-btn">I'm safe: tell my contacts</button><button class="sos-btn" id="sos-btn">SOS: I need help</button></div>
           <div class="contacts" id="contacts"></div>
           <ul class="chat" id="chat-list"></ul>
           <form class="compose" id="compose">
@@ -90,6 +91,18 @@
 
   <!-- ===== Bird's-eye view for the judges ===== -->
   <section class="ops">
+    <div class="card simlink">
+      <h3>Linked to the CASCADE simulation</h3>
+      <div class="row simrow">
+        <select id="sc-select" aria-label="Scenario"></select>
+        <a id="sc-open" href="../index.html">Open this moment in the simulator →</a>
+      </div>
+      <label for="sc-time" class="small" id="sc-time-label">Hour of the crisis</label>
+      <input type="range" id="sc-time" min="0" max="72" step="0.25" value="0">
+      <div id="sc-summary" class="small"></div>
+      <p class="muted small">The council turns the simulator's state into signed advice and sends it over the mesh. Move the hour: new advice is signed at Town Hall and spreads phone to phone.</p>
+    </div>
+
     <div class="card">
       <h3>Bird's-eye view · the town with no masts</h3>
       <canvas id="world" width="1000" height="700"></canvas>
@@ -138,7 +151,11 @@
   </section>
 </div>
 
+<script src="../js/data.js"></script>
+<script src="../js/sim.js"></script>
 <script src="alertsig.js"></script>
+<script src="advice.js"></script>
+<script src="checker.js"></script>
 <script src="deaddrop.js"></script>
 </body>
 </html>

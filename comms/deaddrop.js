@@ -1,15 +1,16 @@
 // DEAD DROP: concept app for the Going Dark challenge.
 // One town, no masts. Phones and solar relay posts pass messages directly (store-and-forward),
-// navigation runs on the phone from GPS + a stored map, and official alerts are checked with AlertSig.
+// navigation runs on the phone from GPS + a stored map, official alerts are checked with AlertSig,
+// and what the council advises comes from the CASCADE simulation (Advice) at the chosen hour.
 (() => {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  const nowIso = () => new Date().toISOString().slice(0, 19) + "Z";
   const hhmm = (iso) => iso.slice(11, 16);
   const AUTH = "Council Emergency Cell";
   const M_PER_UNIT = 2;          // map units -> metres
   const SIM_PER_REAL = 30;       // 1 real second at x1 = 30 seconds of town life
   const RANGE = 45, RELAY_RANGE = 95, RATE = 2.5;
+  const EMERGENCY = "Emergency post";
 
   // ---------- street map (shared by the phone map and the bird's-eye view) ----------
   const XS = [70, 190, 300, 420, 560, 720, 850, 950];
@@ -33,12 +34,12 @@
   for (const i of [2, 5]) link(idx(i, 2), idx(i, 3)); // the two bridges
 
   const PLACES = [
-    { id: "townhall", name: "Town Hall", at: idx(3, 1), kinds: ["shelter", "medical", "relay"], match: ["town hall"], base: "Council emergency cell. Relay post on the roof." },
-    { id: "hospital", name: "Hospital", at: idx(6, 0), kinds: ["medical"], match: ["hospital"], base: "Main hospital." },
-    { id: "library", name: "Library", at: idx(1, 2), kinds: ["relay"], match: ["library"], base: "Relay post (solar)." },
-    { id: "school", name: "St Anne's School", at: idx(1, 5), kinds: ["shelter"], match: ["st anne"], base: "Designated rest centre." },
-    { id: "market", name: "Market Square", at: idx(4, 4), kinds: ["water", "relay"], match: ["market square"], base: "Relay post (solar)." },
-    { id: "fire", name: "Fire Station", at: idx(6, 3), kinds: ["relay"], match: ["fire station"], base: "Relay post (solar)." },
+    { id: "townhall", name: "Town Hall", at: idx(3, 1), baseKinds: ["shelter", "medical", "relay"], match: ["town hall"], base: "Council emergency cell, rest centre and first aid post. Generator. Relay post on the roof." },
+    { id: "hospital", name: "Hospital", at: idx(6, 0), baseKinds: ["medical"], match: ["hospital"], base: "Main hospital with A&E." },
+    { id: "library", name: "Library", at: idx(1, 2), baseKinds: ["relay"], match: ["library"], base: "Relay post (solar)." },
+    { id: "school", name: "St Anne's School", at: idx(1, 5), baseKinds: ["shelter"], match: ["st anne"], base: "Designated rest centre." },
+    { id: "market", name: "Market Square", at: idx(4, 4), baseKinds: ["relay"], match: ["market square"], base: "Relay post (solar). Water bowser site in an emergency." },
+    { id: "fire", name: "Fire Station", at: idx(6, 3), baseKinds: ["relay"], match: ["fire station"], base: "Fire crews. Relay post (solar)." },
   ];
   const KIND = {
     shelter: { label: "Shelter", color: "#2fbf71", icon: "S" },
@@ -47,10 +48,28 @@
     relay: { label: "Relay post", color: "#9fb3c8", icon: "R" },
   };
   const HOME = { x: 640, y: 520 }; // on Market St, in range of the Market Square relay
+  const ALLCLEAR = {
+    comms: { text: "Mobile network is back. Keep DEAD DROP on as a backup." },
+    hosp: { text: "The Hospital is back to normal service.", effects: { hospital: { closed: false, note: "Back to normal service." } } },
+    c999: { text: "999 calls are getting through again." },
+    amb: { text: "Ambulances are running normally again." },
+    water: { text: "Tap water is safe to drink again.", effects: { market: { remove: ["water"], note: "Water bowser removed: tap water is safe." } } },
+    power: { text: "Power is back on across the city." },
+    money: { text: "Card payments and cash machines are working again." },
+    food: { text: "Supermarkets are back to normal." },
+    petrol: { text: "Petrol stations have fuel again." },
+    traffic: { text: "Traffic lights are working again." },
+    rail: { text: "Trains are running again." },
+  };
 
   // ---------- state ----------
-  let agents, you, messages, nextId, tracked, transfers, youStats, simSec, seeding, verifyOn, relayOn, speed;
-  let selPlace = null, filter = null, tab = "alerts", chatWith = null, arrivals;
+  let agents, you, messages, nextId, tracked, transfers, youStats, simSec, seeding, verifyOn, relayOn, speed = 1;
+  let selPlace = null, filter = null, tab = "alerts", chatWith = "Mum", arrivals;
+  let run = null, simT = 0, prevAdvice = { texts: new Set(), keys: new Set() }, busy = Promise.resolve();
+
+  // Clock = scenario start (06:00) + chosen hour + how long the town has been running since.
+  const clockMs = () => Date.parse(Advice.timeAt(simT)) + simSec * 1000;
+  const clockIso = (offsetMin = 0) => new Date(clockMs() + offsetMin * 60e3).toISOString().slice(0, 19) + "Z";
 
   function rng(seed) { return () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32); }
 
@@ -59,10 +78,9 @@
     agents = [];
     const add = (o) => { const a = { id: agents.length, has: new Set(), rejected: new Set(), hops: new Map(), flash: -9, ...o }; agents.push(a); return a; };
     you = add({ kind: "you", name: "You", x: HOME.x, y: HOME.y });
-    for (const p of PLACES) if (p.kinds.includes("relay")) add({ kind: "relay", name: p.name, x: nodes[p.at].x, y: nodes[p.at].y });
+    for (const p of PLACES) if (p.baseKinds.includes("relay")) add({ kind: "relay", name: p.name, x: nodes[p.at].x, y: nodes[p.at].y });
     add({ kind: "contact", name: "Mum", x: 175, y: 640 });
-    const ali = add({ kind: "contact", name: "Ali", ...walker(idx(2, 0), r) });
-    ali.mobile = true;
+    add({ kind: "contact", name: "Ali", mobile: true, ...walker(idx(2, 0), r) });
     for (let k = 0; k < 64; k++) {
       if (r() < 0.4) {
         const [a, b] = edges[Math.floor(r() * edges.length)], t = r();
@@ -75,7 +93,7 @@
     const to = adj[start][Math.floor(r() * adj[start].length)];
     return { from: start, to: to.to, len: to.d, t: r() * to.d, v: 14 + r() * 10, x: nodes[start].x, y: nodes[start].y };
   }
-  const agentByName = (n) => agents.find((a) => a.name === n);
+  const agentByName = (n) => agents.find((a) => a.name === n || (n === EMERGENCY && a.name === "Fire Station"));
 
   function moveAgents(dt) {
     for (const a of agents) {
@@ -84,7 +102,8 @@
       while (a.t >= a.len) {
         a.t -= a.len;
         const opts = adj[a.to].filter((e) => e.to !== a.from);
-        const e = (opts.length ? opts : adj[a.to])[Math.floor(Math.random() * (opts.length || adj[a.to].length))];
+        const list = opts.length ? opts : adj[a.to];
+        const e = list[Math.floor(Math.random() * list.length)];
         a.from = a.to; a.to = e.to; a.len = e.d;
       }
       const A = nodes[a.from], B = nodes[a.to], f = a.t / a.len;
@@ -100,10 +119,11 @@
     m.mentions = PLACES.filter((p) => p.match.some((s) => low.includes(s)));
     messages.set(m.id, m);
     origin.has.add(m.id); origin.hops.set(m.id, 0);
-    if (origin === you) arrivals.push(m.id);
+    if (origin === you && kind !== "chat") youReceived(m, false);
     if (!seeding) tracked = m.id;
     return m;
   }
+  const giveToAll = (m) => { for (const a of agents) if (!a.has.has(m.id)) { a.has.add(m.id); a.hops.set(m.id, 2 + (a.id % 4)); if (a === you) youReceived(m, false); } };
 
   function deliver(from, to, m) {
     const bad = m.verdict === "forged";
@@ -137,21 +157,48 @@
     }
   }
 
+  // ---------- the council turns the simulation into signed advice ----------
+  async function broadcastAdvice(seed) {
+    const st = Advice.stateAt(run, simT);
+    const items = Advice.adviceFor(st);
+    const texts = new Set(items.map((i) => i.text)), keys = new Set(items.map((i) => i.key));
+    const send = items.filter((i) => !prevAdvice.texts.has(i.text));
+    for (const k of prevAdvice.keys) if (!keys.has(k) && ALLCLEAR[k]) send.push({ key: k, topic: k, priority: 3, text: ALLCLEAR[k].text, place: null, effects: ALLCLEAR[k].effects || {}, allClear: true });
+    prevAdvice = { texts, keys };
+    const hall = agentByName("Town Hall");
+    send.sort((a, b) => b.priority - a.priority); // most urgent last, so it is the one tracked on the map
+    for (const it of send) {
+      const signed = await AlertSig.sign({ from: AUTH, time: clockIso(), text: it.text });
+      const m = await addMessage(signed, "alert", hall, { key: it.key, topic: it.topic, priority: it.priority, place: it.place, effects: it.effects, allClear: !!it.allClear });
+      if (seed) giveToAll(m);
+    }
+    return send.length;
+  }
+
   // ---------- your phone reacting ----------
   function youReceived(m, blocked) {
     if (m.kind === "chat") { if (chatWith !== m.fromName || tab !== "chat") $("badge-chat").classList.remove("hidden"); renderChat(); return; }
     arrivals.push(m.id);
     if (blocked) youStats.blocked++;
-    if (m.verdict === "genuine") for (const p of m.mentions) applyToPlace(p, m);
+    if (m.verdict === "genuine") applyToPlaces(m);
     if (seeding) return;
     if (tab !== "alerts") $("badge-alerts").classList.remove("hidden");
     const head = { genuine: "Verified alert", unsigned: "Unverified report", forged: "Fake alert blocked" }[m.verdict];
     toast(`<b>${head}</b>: ${esc(m.msg.text.slice(0, 90))}${m.msg.text.length > 90 ? "…" : ""}`, m.verdict, m.id);
     renderAlerts(m.id); renderMap();
   }
-  function applyToPlace(p, m) {
-    p.latest = { text: m.msg.text, time: m.msg.time };
-    if (/rest centre|shelter/i.test(m.msg.text) && /open/i.test(m.msg.text) && !p.kinds.includes("shelter")) p.kinds.unshift("shelter");
+  function applyToPlaces(m) {
+    for (const p of m.mentions) p.latest = { text: m.msg.text, time: m.msg.time };
+    for (const [pid, e] of Object.entries(m.effects || {})) {
+      const p = PLACES.find((q) => q.id === pid);
+      if (!p) continue;
+      if (e.closed != null) p.closed = e.closed;
+      if (e.note) p.note = { text: e.note, time: m.msg.time };
+      for (const k of e.add || []) if (!p.kinds.includes(k)) k === "relay" ? p.kinds.push(k) : p.kinds.unshift(k);
+      for (const k of e.remove || []) p.kinds = p.kinds.filter((x) => x !== k);
+    }
+    if (/rest centre/i.test(m.msg.text) && /\bopen\b/i.test(m.msg.text))
+      for (const p of m.mentions) if (!p.kinds.includes("shelter")) p.kinds.unshift("shelter");
   }
 
   let toastTimer;
@@ -161,59 +208,109 @@
     clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add("hidden"), 5000);
   }
 
-  // ---------- Alerts tab ----------
+  // ---------- Alerts tab: "what to do now" + every alert this phone holds ----------
   const VLABEL = { genuine: "✔ VERIFIED · OFFICIAL", unsigned: "? UNVERIFIED REPORT", forged: "✖ FAKE · BLOCKED" };
+  const latestPerTopic = () => {
+    const by = new Map();
+    for (const id of arrivals) { const m = messages.get(id); if (m.verdict === "genuine" && m.key) by.set(m.key, m); }
+    return by;
+  };
+  function renderTodo() {
+    const now = [...latestPerTopic().values()].filter((m) => !m.allClear).sort((a, b) => a.priority - b.priority).slice(0, 6);
+    if (!now.length) { $("todo").innerHTML = `<div class="todo-h">What to do now</div><div class="muted small">No official advice on this phone yet.</div>`; return; }
+    $("todo").innerHTML = `<div class="todo-h">What to do now <span class="muted small">· from verified council alerts</span></div>` +
+      now.map((m) => {
+        const p = m.place && PLACES.find((q) => q.id === m.place);
+        const go = p && !p.closed ? `<button class="go small" data-route="${p.id}">Route to ${esc(p.name)} · ${routeTo(p.at).metres} m</button>` : "";
+        return `<div class="todo-i p${m.priority}">${esc(m.msg.text)}${go}</div>`;
+      }).join("");
+  }
+  $("todo").onclick = (e) => { const id = e.target.dataset?.route; if (id) { showTab("map"); selectPlace(PLACES.find((p) => p.id === id)); } };
+
   function renderAlerts(freshId) {
+    renderTodo();
+    const latest = latestPerTopic();
     const ids = arrivals.filter((id) => messages.get(id).kind !== "chat");
     $("alert-list").innerHTML = ids.slice().reverse().map((id) => {
       const m = messages.get(id), hops = you.hops.get(id);
+      const old = m.key && latest.get(m.key) !== m;
       const via = m.verdict === "forged" ? "not stored, not passed on" : hops ? `via ${hops} hop${hops > 1 ? "s" : ""}` : "on this phone";
-      return `<li class="${m.verdict}${id === freshId ? " fresh" : ""}" data-id="${id}">
-        <span class="vbadge ${m.verdict}">${VLABEL[m.verdict]}</span>
+      return `<li class="${m.verdict}${old ? " old" : ""}${id === freshId ? " fresh" : ""}" data-id="${id}">
+        <span class="vbadge ${m.verdict}">${VLABEL[m.verdict]}</span>${old ? ` <span class="muted small">· replaced by a newer update</span>` : ""}
         <div class="txt">${esc(m.msg.text)}</div>
         <div class="meta">${esc(m.msg.from)} · ${hhmm(m.msg.time)} · ${via}</div></li>`;
     }).join("");
   }
   $("alert-list").onclick = (e) => { const li = e.target.closest("li"); if (li) openAlert(+li.dataset.id); };
 
-  async function verdictBox(v, from) {
-    const fp = v.status === "genuine" ? await AlertSig.fingerprint(from) : null;
-    const title = { genuine: "GENUINE OFFICIAL ALERT", forged: "FAKE: DO NOT ACT ON IT OR SHARE IT", unsigned: "UNVERIFIED: NOT FROM AN OFFICIAL SENDER" }[v.status];
-    return `<div class="verdict ${v.status}"><b>${title}</b>${esc(v.reason)}</div>` +
-      (fp ? `<div class="muted small">Council key fingerprint, the same groups as on council posters and the radio broadcast:</div><div class="fp">${fp}</div>` : "");
+  async function fingerprintHtml(from) {
+    const fp = await AlertSig.fingerprint(from);
+    return fp ? `<div class="muted small">Council key fingerprint. Compare it with the groups on council posters and read out on local radio:</div><div class="fp">${fp}</div>` : "";
   }
   async function openAlert(id) {
     const m = messages.get(id);
     if (!m) return;
-    const json = JSON.stringify(m.msg, null, 1);
+    const title = { genuine: "GENUINE OFFICIAL ALERT", forged: "FAKE: DO NOT ACT ON IT OR SHARE IT", unsigned: "UNVERIFIED: NOT FROM AN OFFICIAL SENDER" }[m.verdict];
+    const share = m.msg.sig ? Checker.shareText(m.msg) : m.msg.text;
+    const p = m.verdict === "genuine" && (PLACES.find((q) => q.id === m.place) || m.mentions[0]);
     openSheet(`<h4>${esc(m.msg.from)} · ${hhmm(m.msg.time)}</h4>
-      ${await verdictBox({ status: m.verdict, reason: m.reason }, m.msg.from)}
+      <div class="verdict ${m.verdict}"><b>${title}</b>${esc(m.reason)}</div>
+      ${m.verdict === "genuine" ? await fingerprintHtml(m.msg.from) : ""}
       <p>${esc(m.msg.text)}</p>
-      ${m.verdict === "genuine" && m.mentions.length ? `<button id="goto-map">Show ${esc(m.mentions[0].name)} on map</button>` : ""}
-      <h4 style="margin-top:14px">Raw message</h4><pre>${esc(json)}</pre>
-      <button id="copy-msg">Copy message</button> <span class="muted small" id="copied"></span>`);
-    $("copy-msg").onclick = () => navigator.clipboard?.writeText(json).then(() => ($("copied").textContent = "Copied: paste it into Verify an alert"), () => {});
+      ${p ? `<button id="goto-map">Show ${esc(p.name)} on the map</button>` : ""}
+      ${m.verdict !== "forged" ? `<h4 style="margin-top:14px">Share it by hand</h4>
+      <p class="muted small">Read it out, write it down or paste it. With the check code, anyone can check it with "Heard something?".</p>
+      <pre>${esc(share)}</pre><button id="copy-msg">Copy</button> <span class="muted small" id="copied"></span>` : ""}`);
+    const c = $("copy-msg");
+    if (c) c.onclick = () => navigator.clipboard?.writeText(share).then(() => ($("copied").textContent = "Copied"), () => ($("copied").textContent = "Copy blocked: select the text instead"));
     const g = $("goto-map");
-    if (g) g.onclick = () => { closeSheet(); showTab("map"); selectPlace(m.mentions[0]); };
+    if (g) g.onclick = () => { closeSheet(); showTab("map"); selectPlace(p); };
   }
 
+  // ---------- "Heard something?": plain-language checker ----------
+  function examples() {
+    const real = arrivals.map((id) => messages.get(id)).find((m) => m.verdict === "genuine" && m.key && !m.allClear);
+    const ex = [
+      ["Rumour", "My neighbour says the tap water in the South is poisoned, share with everyone!"],
+      ["Rumour", "someone said the hospital is closed and we should go to the fire station"],
+    ];
+    if (real) {
+      ex.push(["Real alert, shared", Checker.shareText(real.msg)]);
+      ex.push(["Real alert, edited", Checker.shareText({ ...real.msg, text: flip(real.msg.text) })]);
+    }
+    return ex;
+  }
   $("open-check").onclick = () => {
-    openSheet(`<h4>Check a message</h4>
-      <p class="muted small">Someone showed you an alert or sent it to you? Paste it here. The check runs on this phone, with no network.</p>
-      <textarea id="chk-in" rows="7" placeholder='{"from":"Council Emergency Cell","time":"…","text":"…","sig":"…"}'></textarea>
-      <div class="row"><button id="chk-go" class="go">Check</button><button id="chk-ex">Try an edited one</button></div>
+    const ex = examples();
+    openSheet(`<h4>Heard something? Check if it's true</h4>
+      <p class="muted small">Type what you heard in your own words, or paste a message someone sent you. The check runs on this phone, with no network.</p>
+      <textarea id="chk-in" rows="4" placeholder="e.g. someone said the tap water in the South is poisoned"></textarea>
+      <div class="chips ex">${ex.map(([l], i) => `<button data-ex="${i}">${esc(l)}</button>`).join("")}</div>
+      <div class="row"><button id="chk-go" class="go">Check</button></div>
       <div id="chk-out"></div>`);
-    $("chk-go").onclick = async () => {
-      let msg;
-      try { msg = JSON.parse($("chk-in").value); } catch { $("chk-out").innerHTML = `<div class="verdict forged"><b>Can't read that</b>Paste the whole message, including the braces.</div>`; return; }
-      $("chk-out").innerHTML = await verdictBox(await AlertSig.verify(msg), msg.from);
+    const run1 = async () => {
+      const known = arrivals.map((id) => messages.get(id)).filter((m) => m.kind !== "chat");
+      $("chk-out").innerHTML = await renderCheck(await Checker.check($("chk-in").value, known, esc));
     };
-    $("chk-ex").onclick = () => {
-      const real = [...messages.values()].find((m) => m.verdict === "genuine");
-      const edited = { ...real.msg, text: real.msg.text.replace(/safe|OPEN|open/, (w) => (w === "safe" ? "NOT safe" : "CLOSED")) };
-      $("chk-in").value = JSON.stringify(edited, null, 1);
-    };
+    $("chk-go").onclick = run1;
+    $("chk-in").onkeydown = (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) run1(); };
+    document.querySelector(".chips.ex").onclick = (e) => { const i = e.target.dataset?.ex; if (i != null) { $("chk-in").value = ex[+i][1]; run1(); } };
   };
+  const CLS = { genuine: "genuine", matches: "genuine", answer: "genuine", partial: "unsigned", forged: "forged", contradicts: "forged", changed: "forged", unconfirmed: "unsigned", empty: "unsigned" };
+  async function renderCheck(r) {
+    let h = `<div class="verdict ${CLS[r.status]}"><b>${esc(r.title)}</b>${esc(r.explain)}</div>`;
+    if (r.status === "genuine") h += await fingerprintHtml(r.parsed.from);
+    if (r.diff) h += `<div class="muted small">Compared with the verified alert from ${hhmm(r.diff.of.msg.time)} (<del>removed</del>, <ins>added</ins>):</div><div class="diff">${r.diff.html}</div>`;
+    if (r.related?.length) h += `<div class="muted small">What the council has said (verified):</div>` +
+      r.related.map((k) => `<div class="rel">✔ ${hhmm(k.msg.time)} · ${esc(k.msg.text)}</div>`).join("");
+    if (r.flags?.length) h += `<div class="muted small" style="margin-top:6px">Warning signs in the message:</div><ul class="flags">${r.flags.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>`;
+    return h;
+  }
+  const FLIPS = [[/\bis NOT safe\b/, "is safe"], [/\bis safe\b/, "is NOT safe"], [/\bNOT safe\b/, "safe"], [/\bclosed\b/, "open"], [/\bOPEN\b/, "CLOSED"], [/\bopen\b/, "closed"], [/\bare down\b/, "are working"], [/\bnot running\b/, "running"], [/\bno power\b/i, "full power"]];
+  function flip(text) {
+    for (const [re, to] of FLIPS) if (re.test(text)) return text.replace(re, to);
+    return text.replace(/\.$/, "") + ". Everyone must go to the Hospital now.";
+  }
 
   function openSheet(html) { $("sheet-content").innerHTML = html; $("sheet").classList.remove("hidden"); }
   function closeSheet() { $("sheet").classList.add("hidden"); }
@@ -241,22 +338,27 @@
     svgEl("circle", { class: "youpulse", cx: HOME.x, cy: HOME.y, r: 14 }, svg);
     svgEl("circle", { class: "you", cx: HOME.x, cy: HOME.y, r: 12 }, svg);
     $("map-chips").innerHTML = Object.entries(KIND).map(([k, v]) => `<button data-k="${k}">${v.label}</button>`).join("");
-    $("map-chips").onclick = (e) => {
-      const k = e.target.dataset?.k; if (!k) return;
-      filter = filter === k ? null : k;
-      if (filter && filter !== "relay") { const near = nearest(filter); if (near) selectPlace(near); }
-      renderMap();
-    };
+  }
+  $("map-chips").onclick = (e) => {
+    const k = e.target.dataset?.k; if (!k) return;
+    filter = filter === k ? null : k;
+    if (filter && filter !== "relay") { const near = nearest(filter); if (near) selectPlace(near); else { selPlace = null; drawRoute(); noPlaceCard(k); } }
+    renderMap();
+  };
+  function noPlaceCard(k) {
+    const card = $("place-card");
+    card.classList.remove("hidden");
+    card.innerHTML = `<h4>No ${esc(KIND[k].label.toLowerCase())} point open</h4><div class="muted small">No verified alert has opened one yet. Normal supplies still work, or check back after the next council update.</div>`;
   }
   function renderMap() {
     for (const g of $("map").querySelectorAll(".place")) {
-      const p = PLACES.find((q) => q.id === g.dataset.id), k = KIND[p.kinds[0]];
-      g.querySelector("circle").setAttribute("fill", k.color);
-      g.querySelector("text").textContent = k.icon;
+      const p = PLACES.find((q) => q.id === g.dataset.id), k = KIND[p.kinds[0]] || KIND.relay;
+      g.querySelector("circle").setAttribute("fill", p.closed ? "#4a5260" : k.color);
+      g.querySelector("text").textContent = p.closed ? "✕" : k.icon;
       g.classList.toggle("dim", !!filter && !p.kinds.includes(filter));
     }
     for (const b of $("map-chips").children) b.classList.toggle("on", b.dataset.k === filter);
-    if (selPlace) renderPlaceCard();
+    if (selPlace) { renderPlaceCard(); drawRoute(); }
   }
 
   // shortest walk from home, worked out on the phone
@@ -269,8 +371,7 @@
     for (;;) {
       let u = -1;
       for (let k = 0; k < nodes.length; k++) if (!done[k] && (u < 0 || dist[k] < dist[u])) u = k;
-      if (u < 0 || dist[u] === Infinity) break;
-      if (u === target) break;
+      if (u < 0 || dist[u] === Infinity || u === target) break;
       done[u] = true;
       for (const e of adj[u]) if (dist[u] + e.d < dist[e.to]) { dist[e.to] = dist[u] + e.d; prev[e.to] = u; }
     }
@@ -280,7 +381,7 @@
   }
   function nearest(kind) {
     let best = null, bd = Infinity;
-    for (const p of PLACES) if (p.kinds.includes(kind)) { const d = routeTo(p.at).metres; if (d < bd) { bd = d; best = p; } }
+    for (const p of PLACES) if (p.kinds.includes(kind) && !p.closed) { const d = routeTo(p.at).metres; if (d < bd) { bd = d; best = p; } }
     return best;
   }
   function streetName(a, b) { const A = nodes[a], B = nodes[b]; return A.y === B.y ? ROWN[A.j] : COLN[A.i]; }
@@ -288,12 +389,12 @@
 
   function selectPlace(p) { selPlace = p; renderPlaceCard(); drawRoute(); }
   function drawRoute() {
-    if (!selPlace) { $("route").setAttribute("d", ""); return; }
+    if (!selPlace || selPlace.closed) { $("route").setAttribute("d", ""); return; }
     const { path } = routeTo(selPlace.at);
     $("route").setAttribute("d", `M${HOME.x},${HOME.y} ` + path.map((u) => `L${nodes[u].x},${nodes[u].y}`).join(" "));
   }
-  function renderPlaceCard() {
-    const p = selPlace, { path, metres } = routeTo(p.at);
+  function directions(p) {
+    const { path } = routeTo(p.at);
     const first = nodes[path[0]], steps = [`Head ${first.x > HOME.x ? "east" : "west"} along ${ROWN[YS.indexOf(HOME.y)]} ${Math.round(Math.abs(first.x - HOME.x) * M_PER_UNIT)} m`];
     let segStart = 0;
     for (let k = 1; k < path.length; k++) {
@@ -305,13 +406,27 @@
       }
     }
     steps.push(`Arrive at ${p.name}`);
-    const info = p.latest ? `<div>${esc(p.latest.text)}</div><div class="src">✔ from a verified council alert at ${hhmm(p.latest.time)}</div>` : `<div>${esc(p.base)}</div><div class="src">Stored map data. No verified alert about this place yet.</div>`;
+    return steps;
+  }
+  function renderPlaceCard() {
+    const p = selPlace, { metres } = routeTo(p.at);
+    const upd = p.note && (!p.latest || p.note.time >= p.latest.time) ? p.note : p.latest;
+    const info = upd ? `<div>${esc(upd.text)}</div><div class="src">✔ from a verified council alert at ${hhmm(upd.time)}</div>`
+      : `<div>${esc(p.base)}</div><div class="src">Stored map data. No verified alert about this place yet.</div>`;
+    let alt = "";
+    if (p.closed) {
+      const kind = p.baseKinds.find((k) => k !== "relay") || "medical";
+      const other = nearest(kind);
+      alt = other ? `<button class="go small" id="alt-place">Go to ${esc(other.name)} instead</button>` : "";
+    }
     const card = $("place-card");
     card.classList.remove("hidden");
-    card.innerHTML = `<h4>${esc(p.name)}</h4>${p.kinds.map((k) => `<span class="pill" style="color:${KIND[k].color};border-color:${KIND[k].color}">${KIND[k].label}</span>`).join(" ")}
-      ${info}<b>${metres} m · ${Math.max(1, Math.round(metres / 80))} min walk</b>
-      <ol class="steps">${steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>
+    card.innerHTML = `<h4>${esc(p.name)}${p.closed ? ` <span class="s-down">CLOSED</span>` : ""}</h4>${p.kinds.map((k) => `<span class="pill" style="color:${KIND[k].color};border-color:${KIND[k].color}">${KIND[k].label}</span>`).join(" ")}
+      ${info}
+      ${p.closed ? alt : `<b>${metres} m · ${Math.max(1, Math.round(metres / 80))} min walk</b><ol class="steps">${directions(p).map((s) => `<li>${esc(s)}</li>`).join("")}</ol>`}
       <div class="muted small" style="margin-top:6px">Only verified alerts change the map. Rumours never move a pin.</div>`;
+    const a = $("alt-place");
+    if (a) a.onclick = () => selectPlace(nearest(p.baseKinds.find((k) => k !== "relay") || "medical"));
   }
 
   // ---------- Mesh tab ----------
@@ -331,8 +446,9 @@
   $("relay-toggle").onchange = (e) => { relayOn = e.target.checked; };
 
   // ---------- Chat tab ----------
+  const CONTACTS = ["Mum", "Ali", EMERGENCY];
   function renderContacts() {
-    $("contacts").innerHTML = ["Mum", "Ali"].map((n) => `<button data-n="${n}" class="${n === chatWith ? "on" : ""}">${n}</button>`).join("");
+    $("contacts").innerHTML = CONTACTS.map((n) => `<button data-n="${n}" class="${n === chatWith ? "on" : ""}${n === EMERGENCY ? " sos" : ""}">${n}</button>`).join("");
     $("compose-text").placeholder = `Message ${chatWith}…`;
   }
   $("contacts").onclick = (e) => { const n = e.target.dataset?.n; if (n) { chatWith = n; renderContacts(); renderChat(); } };
@@ -340,17 +456,18 @@
     if (tab !== "chat") return;
     const list = [...messages.values()].filter((m) => m.kind === "chat" &&
       ((m.fromName === "You" && m.toName === chatWith) || (m.fromName === chatWith && you.has.has(m.id))));
-    $("chat-list").innerHTML = list.map((m) => {
-      if (m.fromName !== "You") return `<li class="in">${esc(m.msg.text)}<span class="st">${hhmm(m.msg.time)} · via ${you.hops.get(m.id)} hops</span></li>`;
-      const carriers = agents.filter((a) => a !== you && a.has.has(m.id)).length;
-      const st = m.delivered ? `<span class="st ok">Delivered ✓✓ after ${m.delivered} min</span>`
-        : carriers ? `<span class="st">Sealed, carried by ${carriers} phone${carriers > 1 ? "s" : ""}…</span>` : `<span class="st">Waiting for a phone or relay in range…</span>`;
-      return `<li class="out">${esc(m.msg.text)}${st}</li>`;
-    }).join("");
+    $("chat-list").innerHTML = (chatWith === EMERGENCY ? `<li class="note">Messages here reach the fire crew and first aid post at the Fire Station through the mesh. Use it instead of 999 while calls are down.</li>` : "") +
+      list.map((m) => {
+        if (m.fromName !== "You") return `<li class="in">${esc(m.msg.text)}<span class="st">${hhmm(m.msg.time)} · via ${you.hops.get(m.id)} hops</span></li>`;
+        const carriers = agents.filter((a) => a !== you && a.has.has(m.id)).length;
+        const st = m.delivered ? `<span class="st ok">Delivered ✓✓ after ${m.delivered} min</span>`
+          : carriers ? `<span class="st">Sealed, carried by ${carriers} phone${carriers > 1 ? "s" : ""}…</span>` : `<span class="st">Waiting for a phone or relay in range…</span>`;
+        return `<li class="out">${esc(m.msg.text)}${st}</li>`;
+      }).join("");
   }
   async function sendChat(to, text) {
     const target = agentByName(to);
-    await addMessage({ from: "You", time: nowIso(), text }, "chat", you, { fromName: "You", toName: to, toAgent: target.id });
+    await addMessage({ from: "You", time: clockIso(), text }, "chat", you, { fromName: "You", toName: to, toAgent: target.id });
     renderChat();
   }
   function chatDelivered(m) {
@@ -359,8 +476,9 @@
     const who = agentByName(m.toName);
     const reply = m.toName === "Mum"
       ? (/safe/i.test(m.msg.text) ? "Thank God. I'm at St Anne's rest centre, they have heating. Come when you can." : "Got it love. Stay where you are, I'm fine.")
+      : m.toName === EMERGENCY ? "Fire Station emergency post: your SOS is logged. A crew on foot is coming to Market St, about 15 min. Stay where you are and keep this phone on."
       : "Got your message. Walking to Town Hall to charge my phone, see you there.";
-    setTimeout(() => addMessage({ from: m.toName, time: nowIso(), text: reply }, "chat", who, { fromName: m.toName, toName: "You", toAgent: you.id }), 1200);
+    setTimeout(() => addMessage({ from: m.toName, time: clockIso(), text: reply }, "chat", who, { fromName: m.toName, toName: "You", toAgent: you.id }), 1200);
   }
   $("compose").onsubmit = (e) => {
     e.preventDefault();
@@ -370,6 +488,10 @@
     sendChat(chatWith, t);
   };
   $("safe-btn").onclick = () => { for (const n of ["Mum", "Ali"]) sendChat(n, "I'm safe at home on Market St. Phone is on mesh mode."); };
+  $("sos-btn").onclick = () => {
+    chatWith = EMERGENCY; renderContacts();
+    sendChat(EMERGENCY, "SOS from Market St (by the square): someone is hurt and needs help.");
+  };
 
   // ---------- tabs ----------
   function showTab(t) {
@@ -380,6 +502,7 @@
     if (t === "chat") renderChat();
     if (t === "mesh") renderMesh();
     if (t === "map") renderMap();
+    if (t === "alerts") renderTodo();
   }
   $("tabs").onclick = (e) => { const b = e.target.closest("button"); if (b) showTab(b.dataset.tab); };
 
@@ -401,13 +524,11 @@
     ctx.fillStyle = "#2a333d"; ctx.font = "bold 30px ui-monospace, Consolas, monospace";
     ctx.textAlign = "right"; ctx.fillText("NORTH", 980, 40); ctx.fillText("SOUTH", 980, 690);
     ctx.textAlign = "center"; ctx.font = "15px ui-monospace, Consolas, monospace";
-    for (const p of PLACES) { ctx.fillStyle = "#8a94a3"; ctx.fillText(p.name, nodes[p.at].x, nodes[p.at].y - 22); }
-    // range rings
+    for (const p of PLACES) { ctx.fillStyle = p.closed ? "#ff4d4f" : "#8a94a3"; ctx.fillText(p.name + (p.closed ? " (closed)" : ""), nodes[p.at].x, nodes[p.at].y - 22); }
     for (const a of agents) if (a.kind === "relay" || a === you) {
       ctx.strokeStyle = a === you ? "#ffffff22" : "#6cc4ff22"; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.arc(a.x, a.y, a === you ? RANGE : RELAY_RANGE, 0, 7); ctx.stroke();
     }
-    // hops in the last moments
     transfers = transfers.filter((t) => simSec - t.t < 20);
     for (const t of transfers) {
       ctx.strokeStyle = t.bad ? `rgba(255,77,79,${1 - (simSec - t.t) / 20})` : `rgba(108,196,255,${1 - (simSec - t.t) / 20})`;
@@ -434,13 +555,99 @@
     const mins = Math.round((simSec - m.born) / 60);
     const pct = Math.round((got / people.length) * 100);
     let s;
-    if (m.kind === "chat") s = `Message from ${m.fromName} to ${m.toName}: ${m.delivered ? `<b class="g">delivered after ${m.delivered} min</b>` : "on its way"}, ${got} phones carrying it sealed.`;
+    if (m.kind === "chat") s = `Message from ${esc(m.fromName)} to ${esc(m.toName)}: ${m.delivered ? `<b class="g">delivered after ${m.delivered} min</b>` : "on its way"}, ${got} phones carrying it sealed.`;
     else if (m.verdict === "forged") s = verifyOn
       ? `Fake alert: <b class="r">${got} phone${got === 1 ? "" : "s"}</b> carrying it (the attacker), <b class="g">${blk} phones checked it and refused to pass it on</b>. ${mins} min in.`
       : `Fake alert with checks OFF: <b class="r">${got} phones (${pct}%) now believe it</b>, after ${mins} min.`;
-    else s = `${m.verdict === "genuine" ? "Verified alert" : "Unverified report"}: <b class="g">${got} of ${people.length} phones (${pct}%)</b> after ${mins} min, with no masts.`;
+    else s = `${m.verdict === "genuine" ? "Verified alert" : "Unverified report"} "${esc(m.msg.text.slice(0, 60))}…": <b class="g">${got} of ${people.length} phones (${pct}%)</b> after ${mins} min, with no masts.`;
     $("stat").innerHTML = s;
   }
+
+  // ---------- simulator link ----------
+  function renderNet() {
+    const st = Advice.stateAt(run, simT), dark = Advice.commsDead(st);
+    $("sb-net").innerHTML = dark ? `No service <b class="x">✕</b>` : `4G <span class="s-up">▂▄▆</span>`;
+    $("appsub").textContent = dark ? "Comms blackout · mesh mode" : "Mobile network up · mesh on standby";
+    document.querySelector(".appbar").classList.toggle("up", !dark);
+    const D = window.CascadeData, out = (s) => Advice.OUT.includes(s);
+    const down = D.NODES.filter((n) => out(st[n.id].s)).map((n) => n.name);
+    const backup = D.NODES.filter((n) => st[n.id].s === "backup").map((n) => n.name);
+    $("sc-time-label").textContent = `Hour of the crisis: ${Advice.fmtT(simT)} (${hhmm(Advice.timeAt(simT))})${run.firstDark != null ? ` · mobile network lost at ${Advice.fmtT(run.firstDark)}` : " · mobile network never lost in this scenario"}`;
+    $("sc-summary").innerHTML = `<div><b class="${dark ? "s-down" : "s-up"}">${dark ? "Mobile network DOWN: phones fall back to the mesh" : "Mobile network up"}</b></div>` +
+      (down.length ? `<div><span class="s-down">Down:</span> ${esc(down.join(", "))}</div>` : `<div class="s-up">No services down.</div>`) +
+      (backup.length ? `<div><span class="s-backup">On backup:</span> ${esc(backup.join(", "))}</div>` : "");
+    $("sc-open").href = `../index.html?scenario=${encodeURIComponent(run.scenario.id)}&t=${simT}`;
+  }
+  function loadScenario(id, t) {
+    run = Advice.runScenario(id);
+    simT = t != null && isFinite(t) ? Math.max(0, Math.min(run.hours, t)) : run.firstDark != null ? run.firstDark : 0;
+    $("sc-select").value = run.scenario.id;
+    $("sc-time").value = simT;
+  }
+  function initSimLink() {
+    const D = window.CascadeData;
+    $("sc-select").innerHTML = D.SCENARIOS.filter((s) => s.id !== "custom").map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("");
+    const q = new URLSearchParams(location.search);
+    loadScenario(q.get("scenario") || "storm", q.has("t") ? +q.get("t") : null);
+    $("sc-select").onchange = () => queue(async () => { loadScenario($("sc-select").value, null); await reset(); });
+    $("sc-time").oninput = () => { const t = +$("sc-time").value; $("sc-time-label").textContent = `Hour of the crisis: ${Advice.fmtT(t)} (${hhmm(Advice.timeAt(t))}): release to send the council's update`; };
+    $("sc-time").onchange = () => queue(async () => {
+      simT = +$("sc-time").value; simSec = 0;
+      renderNet();
+      const n = await broadcastAdvice(false);
+      $("stat").innerHTML = n ? `Council sent <b class="g">${n} new signed update${n > 1 ? "s" : ""}</b> from Town Hall. Watch them spread.` : "Nothing new for the council to say at this hour.";
+    });
+  }
+  const queue = (fn) => (busy = busy.then(fn, fn));
+
+  // ---------- demo controls ----------
+  const nearestPhone = (x, y) => agents.filter((a) => a.kind === "phone").sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0];
+  $("auth-send").onclick = () => queue(async () => {
+    const text = $("auth-text").value.trim();
+    if (!text) return;
+    const signed = await AlertSig.sign({ from: AUTH, time: clockIso(), text });
+    await addMessage(signed, "alert", agentByName("Town Hall"));
+  });
+  $("adv-fake").onclick = () => queue(async () => {
+    const sig = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(64))));
+    const h = nodes[PLACES[1].at];
+    await addMessage({ from: AUTH, time: clockIso(), text: "URGENT: Tap water in the South is POISONED. Do not drink it. Go to the Hospital now for bottled water.", sig }, "alert", nearestPhone(h.x, h.y));
+  });
+  $("adv-edit").onclick = () => queue(async () => {
+    const real = [...messages.values()].filter((m) => m.verdict === "genuine" && m.kind === "alert").sort((a, b) => a.priority - b.priority)[0];
+    if (!real) return;
+    const h = nodes[PLACES[1].at];
+    await addMessage({ ...real.msg, text: flip(real.msg.text) }, "alert", nearestPhone(h.x, h.y));
+  });
+  $("verify-toggle").onchange = (e) => { verifyOn = e.target.checked; };
+  document.querySelector(".speed").onclick = (e) => {
+    const s = +e.target.dataset?.speed; if (!s) return;
+    speed = s; for (const b of document.querySelectorAll(".speed button")) b.classList.toggle("on", b === e.target);
+  };
+
+  async function reset() {
+    seeding = true;
+    messages = new Map(); nextId = 1; tracked = null; transfers = []; arrivals = [];
+    youStats = { passed: 0, blocked: 0 }; simSec = 0;
+    prevAdvice = { texts: new Set(), keys: new Set() };
+    verifyOn = $("verify-toggle").checked; relayOn = $("relay-toggle").checked;
+    for (const p of PLACES) { p.kinds = [...p.baseKinds]; p.closed = false; delete p.latest; delete p.note; }
+    selPlace = null; filter = null; chatWith = "Mum";
+    makeAgents();
+    // Before this moment: the council's advice for this hour already reached everyone, plus a neighbour's rumour.
+    await broadcastAdvice(true);
+    const rumour = await addMessage({ from: "Neighbour on Hope St", time: clockIso(-35), text: "Heard the Tesco on Hope St is handing out free bottled water.", sig: "" }, "report", nearestPhone(560, 600));
+    for (const a of agents) if (a.id % 3 === 0 || a === you) { a.has.add(rumour.id); a.hops.set(rumour.id, 1); if (a === you) youReceived(rumour, false); }
+    const mumMsg = await addMessage({ from: "Mum", time: clockIso(-20), text: "Are you OK? Power's out here too. No signal at all." }, "chat", agentByName("Mum"), { fromName: "Mum", toName: "You", toAgent: you.id });
+    you.has.add(mumMsg.id); you.hops.set(mumMsg.id, 3);
+    seeding = false;
+    $("stat").textContent = "Every dot is a phone. Messages hop when two phones are within ~80 m, and people walking around carry them further.";
+    $("place-card").classList.add("hidden");
+    $("toast").classList.add("hidden");
+    closeSheet();
+    buildMap(); renderMap(); drawRoute(); renderAlerts(); renderContacts(); renderChat(); renderMesh(); renderNet(); showTab(tab);
+  }
+  $("reset").onclick = () => queue(reset);
 
   // ---------- main loop ----------
   let last = performance.now(), uiTick = 0;
@@ -449,66 +656,10 @@
     last = t;
     simSec += dt * SIM_PER_REAL;
     moveAgents(dt); exchange(dt); draw();
-    if ((uiTick += dt / speed) > 0.5) { uiTick = 0; renderMesh(); renderStat(); renderChat(); }
-    $("sb-clock").textContent = new Date().toISOString().slice(11, 16);
+    if ((uiTick += dt / speed) > 0.5) { uiTick = 0; renderMesh(); renderStat(); renderChat(); $("sb-clock").textContent = hhmm(clockIso()); }
     requestAnimationFrame(frame);
   }
 
-  // ---------- demo controls ----------
-  const nearestPhone = (x, y) => agents.filter((a) => a.kind === "phone").sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0];
-  $("auth-send").onclick = async () => {
-    const text = $("auth-text").value.trim();
-    if (!text) return;
-    const signed = await AlertSig.sign({ from: AUTH, time: nowIso(), text });
-    await addMessage(signed, "alert", agentByName("Town Hall"));
-  };
-  $("adv-fake").onclick = async () => {
-    const sig = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(64))));
-    const h = nodes[PLACES[1].at];
-    await addMessage({ from: AUTH, time: nowIso(), text: "URGENT: Tap water in the South is POISONED. Do not drink it. Go to the Hospital now for bottled water.", sig }, "alert", nearestPhone(h.x, h.y));
-  };
-  $("adv-edit").onclick = async () => {
-    const real = [...messages.values()].find((m) => m.verdict === "genuine" && /safe to drink/.test(m.msg.text));
-    const h = nodes[PLACES[1].at];
-    await addMessage({ ...real.msg, text: real.msg.text.replace("is safe to drink", "is NOT safe to drink") }, "alert", nearestPhone(h.x, h.y));
-  };
-  $("verify-toggle").onchange = (e) => { verifyOn = e.target.checked; };
-  document.querySelector(".speed").onclick = (e) => {
-    const s = +e.target.dataset?.speed; if (!s) return;
-    speed = s; for (const b of document.querySelectorAll(".speed button")) b.classList.toggle("on", b === e.target);
-  };
-
-  const SEED = [
-    { from: AUTH, time: "2026-12-12T06:10:00Z", text: "Mobile network and 999 calls are down across the city. Use this app to pass messages. Fire, police and ambulance posts are open at Town Hall and the Hospital.", sig: "b6jLH64F2SHsFW45wWSpfR96Q1ZzRQMvnYMQUnvr8YTr6+miKFgkGvM8QCGGvneKv6iJWXSXa5J6gVOMExaBww==" },
-    { from: AUTH, time: "2026-12-12T07:30:00Z", text: "Rest centre OPEN at Town Hall (North): heat, water, phone charging. Rest centre OPEN at St Anne's School (South).", sig: "T0N7WMhxFDwkMuDXuMhB68qFLLExiLupsZ1z0px8BP/gyvqU73Z/eW9+xHBTj3gBPAy6QeNdayFD9K7m7KQjkQ==" },
-    { from: AUTH, time: "2026-12-12T09:45:00Z", text: "Tap water in the South is safe to drink. Water bowser at Market Square until 18:00.", sig: "3dd4ItyLxJXTeGVq062z9K0299XeQL3Gxe3jGCWVqFL8vgIWa8zFSOGC/CcHI9px0LcikAp3ZBs7qZuhkUxhyg==" },
-    { from: AUTH, time: "2026-12-12T11:20:00Z", text: "Hospital A&E is open for emergencies only. For minor injuries go to the first aid post at Town Hall.", sig: "J8CPnlZTfki8vhtG40fL/Zr4x7S6/CcBekABISpD3pg0MFe0bcXV2+EA4621RUaJ8Zfm/421ovHRbSn4ySIf5Q==" },
-  ];
-
-  async function reset() {
-    seeding = true;
-    messages = new Map(); nextId = 1; tracked = null; transfers = []; arrivals = [];
-    youStats = { passed: 0, blocked: 0 }; simSec = 0;
-    verifyOn = $("verify-toggle").checked; relayOn = $("relay-toggle").checked; speed = speed || 1;
-    for (const p of PLACES) { delete p.latest; p.kinds = p.kinds.filter((k) => k !== "shelter" || ["townhall", "school"].includes(p.id)); }
-    selPlace = null; filter = null; chatWith = "Mum";
-    makeAgents();
-    // Earlier this morning: the council alerts already reached everyone, plus one neighbour's rumour.
-    const hall = agentByName("Town Hall");
-    for (const msg of SEED) {
-      const m = await addMessage(msg, "alert", hall);
-      for (const a of agents) if (a !== hall) { a.has.add(m.id); a.hops.set(m.id, 2 + (a.id % 4)); if (a === you) youReceived(m, false); }
-    }
-    const rumour = await addMessage({ from: "Neighbour on Hope St", time: "2026-12-12T12:05:00Z", text: "Heard the Tesco on Hope St is handing out free bottled water.", sig: "" }, "report", nearestPhone(560, 600));
-    for (const a of agents) if (a.id % 3 === 0 || a === you) { a.has.add(rumour.id); a.hops.set(rumour.id, 1); if (a === you) youReceived(rumour, false); }
-    const mumMsg = await addMessage({ from: "Mum", time: "2026-12-12T12:40:00Z", text: "Are you OK? Power's out here too. No signal at all." }, "chat", agentByName("Mum"), { fromName: "Mum", toName: "You", toAgent: you.id });
-    you.has.add(mumMsg.id); you.hops.set(mumMsg.id, 3);
-    seeding = false;
-    $("stat").textContent = "Every dot is a phone. Messages hop when two phones are within ~80 m, and people walking around carry them further.";
-    $("place-card").classList.add("hidden");
-    buildMap(); renderMap(); drawRoute(); renderAlerts(); renderContacts(); renderChat(); renderMesh(); showTab(tab);
-  }
-  $("reset").onclick = reset;
-
-  reset().then(() => requestAnimationFrame(frame));
+  initSimLink();
+  queue(reset).then(() => requestAnimationFrame(frame));
 })();
