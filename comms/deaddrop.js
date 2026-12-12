@@ -225,10 +225,11 @@
     return by;
   };
   function renderTodo() {
-    const all = [...latestPerTopic().values()].filter((m) => !m.allClear).sort((a, b) => a.priority - b.priority);
+    // Alerts an authority just sent go first, newest on top; then the council's advice by urgency.
+    const all = [...latestPerTopic().values()].filter((m) => !m.allClear).sort((a, b) => (b.auth ? 1 : 0) - (a.auth ? 1 : 0) || (a.auth && b.auth ? (a.msg.time < b.msg.time ? 1 : -1) : a.priority - b.priority));
     const now = todoAll ? all : all.slice(0, 3);
     if (!now.length) { $("todo").innerHTML = `<div class="todo-h">What to do now</div><div class="muted small">No official advice on this phone yet.</div>`; return; }
-    $("todo").innerHTML = `<div class="todo-h">What to do now <span class="muted small">· from verified council alerts</span></div>` +
+    $("todo").innerHTML = `<div class="todo-h">What to do now <span class="muted small">· from verified official alerts</span></div>` +
       now.map((m) => {
         const p = placeFor(m);
         const go = p && !p.closed ? `<button class="go small" data-route="${p.id}">Route to ${esc(p.name)} · ${routeTo(p.at).metres} m</button>` : "";
@@ -265,7 +266,7 @@
 
   async function fingerprintHtml(from) {
     const fp = await AlertSig.fingerprint(from);
-    return fp ? `<div class="muted small">Council key fingerprint. Compare it with the groups on council posters and read out on local radio:</div><div class="fp">${fp}</div>` : "";
+    return fp ? `<div class="muted small">${esc(from)} key fingerprint. Compare it with the groups on official posters and read out on local radio:</div><div class="fp">${fp}</div>` : "";
   }
   async function openAlert(id) {
     const m = messages.get(id);
@@ -313,7 +314,8 @@
       <div id="chk-out"></div>`);
     const run1 = async () => {
       const known = arrivals.map((id) => messages.get(id)).filter((m) => m.kind !== "chat");
-      $("chk-out").innerHTML = await renderCheck(await Checker.check($("chk-in").value, known, esc));
+      const places = PLACES.map((p) => ({ id: p.id, name: p.name, match: p.match, closed: p.closed, alias: p.kinds.includes("shelter") ? "rest centres" : "" }));
+      $("chk-out").innerHTML = await renderCheck(await Checker.check($("chk-in").value, known, esc, { places }));
     };
     $("chk-go").onclick = run1;
     $("chk-in").onkeydown = (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) run1(); };
@@ -324,20 +326,22 @@
       if (e.target.id === "chk-sos") { closeSheet(); sendSos(); }
     };
   };
-  const CLS = { genuine: "genuine", matches: "genuine", answer: "genuine", help: "genuine", partial: "unsigned", forged: "forged", contradicts: "forged", changed: "forged", unconfirmed: "unsigned", empty: "unsigned" };
+  const CLS = { genuine: "genuine", matches: "genuine", answer: "genuine", help: "genuine", place: "genuine", partial: "unsigned", forged: "forged", contradicts: "forged", changed: "forged", unconfirmed: "unsigned", empty: "unsigned" };
   async function renderCheck(r) {
     let h = `<div class="verdict ${CLS[r.status]}">${r.big ? `<div class="bigv">${esc(r.big)}</div>` : ""}<b>${esc(r.title)}</b>${esc(r.explain)}</div>`;
     if (r.status === "help") {
       if (r.need !== "sos") {
-        const kind = r.need === "food" ? "shelter" : r.need, p = nearest(kind);
+        const kind = r.need === "food" ? "shelter" : r.need, hosp = PLACES.find((q) => q.id === "hospital");
+        const p = kind === "medical" && !hosp.closed ? hosp : nearest(kind); // a doctor or medicine: the hospital first
         h += p ? `<div class="rel">${esc(p.name)} · ${routeTo(p.at).metres} m walk${p.note ? ` · ${esc(p.note.text)}` : ""}</div><button class="go" data-goto="${p.id}">Show me the way</button> `
           : `<div class="rel">No emergency ${esc(KIND[kind].label.toLowerCase())} point is open: the latest verified alerts say normal supplies work.</div>`;
       }
       if (r.need === "sos" || r.need === "medical") h += `<button class="sos-btn" id="chk-sos">Send SOS to the Emergency post</button>`;
     }
+    if (r.place) { const p = PLACES.find((q) => q.id === r.place); h += `<div class="rel">${esc(p.name)} · ${routeTo(p.at).metres} m walk${p.closed ? " · CLOSED" : ""}</div><button class="go" data-goto="${p.id}">Show me the way</button>`; }
     if (r.status === "genuine") h += await fingerprintHtml(r.parsed.from);
     if (r.diff) h += `<div class="muted small">Compared with the verified alert from ${hhmm(r.diff.of.msg.time)} (<del>removed</del>, <ins>added</ins>):</div><div class="diff">${r.diff.html}</div>`;
-    if (r.related?.length) h += `<div class="muted small">What the council has said (verified):</div>` +
+    if (r.related?.length) h += `<div class="muted small">What the official alerts say (verified):</div>` +
       r.related.map((k) => `<div class="rel">✔ ${hhmm(k.msg.time)} · ${esc(k.msg.text)}</div>`).join("");
     if (r.flags?.length) h += `<div class="muted small" style="margin-top:6px">Warning signs in the message:</div><ul class="flags">${r.flags.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>`;
     return h;
@@ -466,8 +470,8 @@
   function renderPlaceCard() {
     const p = selPlace, { metres } = routeTo(p.at);
     const upd = p.note && (!p.latest || p.note.time >= p.latest.time) ? p.note : p.latest;
-    const info = upd ? `<div>${esc(upd.text)}</div><div class="src">✔ from a verified council alert at ${hhmm(upd.time)}</div>`
-      : `<div>${esc(p.base)}</div><div class="src">Stored map data. No verified alert about this place yet.</div>`;
+    const info = `<div>${esc(p.base)}</div>` + (upd ? `<div class="src">Latest verified alert that mentions it (${hhmm(upd.time)}):</div><div>✔ ${esc(upd.text)}</div>`
+      : `<div class="src">Stored map data. No verified alert about this place yet.</div>`);
     let alt = "";
     if (p.closed) {
       const kind = p.baseKinds.find((k) => k !== "relay") || "medical";
@@ -610,9 +614,15 @@
     return cur === m.origin ? chain : null;
   }
   const nameOf = (id) => { const a = agents[id]; return a === you ? "You" : a.kind === "relay" ? `${a.name} relay` : a.name; };
-  // The device whose route we show: the addressee, else your phone, else the device that got it last.
+  // The device whose route we show: the addressee (or, until it arrives, the device closest to it so far),
+  // else your phone, else the device that got it last.
   function traceTarget(m) {
-    if (m.toAgent != null && m.parent.has(m.toAgent)) return m.toAgent;
+    if (m.toAgent != null) {
+      if (m.parent.has(m.toAgent)) return m.toAgent;
+      const goal = agents[m.toAgent]; let best = null, bd = Infinity;
+      for (const id of m.parent.keys()) { const a = agents[id], d = Math.hypot(a.x - goal.x, a.y - goal.y); if (d < bd) { bd = d; best = id; } }
+      return best;
+    }
     if (m.origin !== you.id && m.parent.has(you.id)) return you.id;
     const ids = [...m.parent.keys()];
     return ids.length ? ids[ids.length - 1] : null;
@@ -873,7 +883,7 @@
       for (const b of agents) if (b.id % 2 === 0 || b === you) { b.has.add(pm.id); b.hops.set(pm.id, 2); }
     }
     seeding = false;
-    $("stat").textContent = "Every dot is a phone. Messages hop when two phones are within ~80 m, and people walking around carry them further.";
+    $("stat").textContent = "Every dot is a phone. Messages hop when two phones are within ~90 m (relay posts ~190 m), and people walking around carry them further.";
     $("place-card").classList.add("hidden");
     $("toast").classList.add("hidden");
     closeSheet();

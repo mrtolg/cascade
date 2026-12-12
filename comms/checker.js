@@ -18,12 +18,12 @@
   };
   // What counts as "bad" or "good" news, per subject. Checked phrase by phrase, negatives first.
   const LEX = {
-    water: { neg: ["poison", "poisoned", "contaminated", "unsafe", "not safe", "toxic", "do not drink", "don't drink", "dont drink", "stopped", "dirty", "not drinkable"],
+    water: { neg: ["poison", "poisoned", "contaminated", "unsafe", "not safe", "toxic", "do not drink", "dont drink", "stopped", "dirty", "not drinkable"],
              pos: ["safe to drink", "is safe", "fine", "ok to drink", "okay to drink", "clean", "drinkable", "can drink"] },
     medical: { neg: ["closed", "shut", "not open", "no doctors", "is full"], pos: ["open", "working"] },
     "999": { neg: ["not getting through", "not working", "not running", "no ambulances", "down", "delayed"], pos: ["working", "getting through", "running normally", "are running"] },
     power: { neg: ["no power", "power cut", "power is out", "blackout"], pos: ["power is back", "back on", "restored", "has power"] },
-    food: { neg: ["closed", "empty", "no food", "shut"], pos: ["open", "has food", "free food"] },
+    food: { neg: ["closed", "empty", "no food", "shut"], pos: ["open", "has food", "free food", "available"] },
     money: { neg: ["down", "not working", "cash only"], pos: ["working", "cards work", "accepting cards"] },
     fuel: { neg: ["no fuel", "out of fuel", "run dry", "empty"], pos: ["has fuel", "have fuel", "got fuel", "fuel again"] },
     trains: { neg: ["no trains", "not running", "cancelled"], pos: ["trains are running", "running again", "trains are on"] },
@@ -45,10 +45,10 @@
     [/my (friend|cousin|uncle|aunt|mate|neighbour)|someone (said|told)|i heard|\bheard\b|people are saying|they say/i, "Second-hand: nobody names where it came from."],
     [/\b(council|government|official|nhs|police)\b/i, "Says it is official. Official alerts come with a security code and get a green tick in this app."],
   ];
-  const BIG = { genuine: "TRUE", matches: "TRUE", answer: "ANSWER", help: "WHERE TO GO", partial: "PARTLY TRUE", changed: "CHECK THE ORIGINAL",
+  const BIG = { genuine: "TRUE", matches: "TRUE", answer: "ANSWER", help: "WHERE TO GO", place: "WHERE TO GO", partial: "PARTLY TRUE", changed: "CHECK THE ORIGINAL",
     unconfirmed: "NOT CONFIRMED", contradicts: "FALSE", forged: "FALSE", empty: "" };
 
-  const norm = (s) => s.toLowerCase().replace(/[’']/g, "'").replace(/[^a-z0-9&'+ ]+/g, " ").replace(/\s+/g, " ").trim();
+  const norm = (s) => s.toLowerCase().replace(/[’']/g, "").replace(/[^a-z0-9&+ ]+/g, " ").replace(/\s+/g, " ").trim();
   const words = (s) => norm(s).split(" ").filter(Boolean);
   const STOP = new Set("the a an is are and or of in at to for on it its this that be was were has have by with from".split(" "));
   const content = (s) => words(s).filter((w) => !STOP.has(w));
@@ -63,11 +63,24 @@
     for (const w of L.pos) if (t.includes(" " + w + " ") || (w.length > 6 && t.includes(w))) pos++;
     return neg > pos ? -1 : pos > neg ? 1 : 0;
   }
-  // Compare two texts subject by subject: -1 = they disagree, 1 = they agree, 0 = nothing to compare.
-  function stance(a, b) {
-    const shared = topicsOf(a).filter((t) => topicsOf(b).includes(t));
-    let agree = false;
-    for (const t of shared) { const x = tpol(a, t), y = tpol(b, t); if (x && y && x !== y) return -1; if (x && y && x === y) agree = true; }
+  const sentences = (t) => t.split(/(?<=[.!?:])\s+/).filter(Boolean);
+  const NEGW = /\b(no|not|never|dont|cannot|cant|unsafe|nothing|none)\b/;
+  // Does a claim agree with an official text? Compares the claim with the official sentence it overlaps most.
+  // -1 = they disagree (including a claim that just drops the "no"/"not"), 1 = they agree, 0 = nothing to compare.
+  function stance(official, claim) {
+    const cw = new Set(content(claim));
+    let best = null, bo = 0;
+    for (const sen of sentences(official)) { const o = content(sen).filter((w) => cw.has(w)).length; if (o > bo) { bo = o; best = sen; } }
+    if (!best) return 0;
+    const shared = topicsOf(best).filter((t) => topicsOf(claim).includes(t));
+    let agree = false, claimHasView = false;
+    for (const t of shared) {
+      const x = tpol(best, t), y = tpol(claim, t);
+      if (y) claimHasView = true;
+      if (x && y && x !== y) return -1;
+      if (x && y && x === y) agree = true;
+    }
+    if (!claimHasView && bo >= 2 && NEGW.test(norm(best)) && !NEGW.test(norm(claim))) return -1;
     return agree ? 1 : 0;
   }
 
@@ -119,31 +132,49 @@
     const c = norm(claim), cw = content(claim);
     for (const k of genuine) {
       const t = norm(k.msg.text);
-      if (c === t || (c.length >= 12 && t.includes(c))) return k;
-      if (cw.length >= 3) { const tw = new Set(content(k.msg.text)); if (cw.every((w) => tw.has(w)) && stance(claim, k.msg.text) >= 0) return k; }
+      if (c === t) return k;
+      if (c.length >= 12 && t.includes(c) && stance(k.msg.text, claim) >= 0) return k;
+      if (cw.length >= 3 && sentences(k.msg.text).some((sen) => { const tw = new Set(content(sen)); return cw.every((w) => tw.has(w)); }) && stance(k.msg.text, claim) >= 0) return k;
     }
     return null;
   }
+  const isQuestion = (txt) => /\?\s*$/.test(txt) || /^(is|are|can|could|should|where|what|when|how|do|does|will|any)\b/i.test(txt.trim());
   function needOf(txt) {
     const w = words(txt);
-    const asks = w.length <= 3 || /\b(need|needs|looking for|where (can|do|should) (i|we)|where is the nearest|(am|is|are) (hurt|injured|bleeding|sick|ill|cold|hungry|thirsty|trapped))\b/i.test(txt) || /^(help|sos)\b/i.test(norm(txt));
+    if (/\b(heard|said|says|saying|told|rumou?r)\b/i.test(txt)) return null; // second-hand: check it as a claim
+    const asks = w.length === 1 || /\b(need|needs|looking for|where (can|do|should) (i|we)|where is the nearest|(am|is|are) (hurt|injured|bleeding|sick|ill|cold|hungry|thirsty|trapped))\b/i.test(txt) || /^(help|sos)\b/i.test(norm(txt));
     if (!asks) return null;
     for (const [need, list] of NEEDS) if (hit(txt, list).length) return need;
     return null;
   }
 
   // known: [{ msg:{from,time,text,sig}, verdict }] the messages on this phone.
-  async function check(input, known, esc) {
-    const r = await check0(input, known, esc);
+  // opts.places: [{ id, name, match: [lowercase names] }] places on the stored map, for "where is …".
+  async function check(input, known, esc, opts = {}) {
+    const r = await check0(input, known, esc, opts.places || []);
     r.big = BIG[r.status];
     return r;
   }
-  async function check0(input, known, esc) {
+  async function check0(input, known, esc, places) {
     const p = parse(input);
     if (!p.text || !words(p.text).length) return { status: "empty", title: "Type or paste what you heard", explain: "A few words are enough, for example: someone said the tap water is poisoned. Or say what you need: I need a doctor." };
     const genuine = known.filter((k) => k.verdict === "genuine");
     const flags = PRESSURE.filter(([re]) => re.test(input)).map(([, why]) => why);
-    const about = (txt) => { const tops = topicsOf(txt); return genuine.filter((k) => topicsOf(k.msg.text).some((t) => tops.includes(t))).sort((x, y) => (x.msg.time < y.msg.time ? 1 : -1)).slice(0, 3); };
+    const placesIn = (txt) => { const t = norm(txt); return places.filter((pl) => pl.match.some((m) => t.includes(norm(m)))); };
+    const withAlias = (txt) => txt + placesIn(txt).map((pl) => (pl.alias ? " " + pl.alias : "")).join("");
+    // Verified alerts about the same thing: same subject, same place, or at least two of the same key words.
+    const about = (txt) => {
+      const tops = topicsOf(txt), cw = new Set(content(txt)), pls = placesIn(txt);
+      const scored = genuine.map((k) => {
+        let sc = 0;
+        if (topicsOf(k.msg.text).some((t) => tops.includes(t))) sc += 2;
+        if (pls.some((pl) => placesIn(k.msg.text).includes(pl))) sc += 2;
+        const shared = content(k.msg.text).filter((w) => cw.has(w) && w.length > 2).length;
+        if (shared >= 2) sc += shared;
+        return { k, sc };
+      }).filter((x) => x.sc >= 2);
+      return scored.sort((a, b) => b.sc - a.sc || (a.k.msg.time < b.k.msg.time ? 1 : -1)).slice(0, 3).map((x) => x.k);
+    };
 
     // 1. It carries a security code: the maths decides.
     if (p.form === "message") {
@@ -165,6 +196,24 @@
     const need = needOf(p.text);
     if (need) return { status: "help", need, title: need === "sos" ? "Get help now" : "Here's where to go", explain: need === "sos" ? "Send an SOS: it reaches the emergency post at the Fire Station through the mesh." : "Nearest open place for this, from the map stored on your phone and the latest verified alerts:", related: about(p.text), flags: [] };
 
+    // 2b. "Where is the Fire Station?" / just a place name: show the way.
+    const pls = placesIn(p.text);
+    const bare = pls.length && content(p.text).filter((w) => !pls.some((pl) => pl.match.some((m) => norm(m).split(" ").includes(w)))).length === 0;
+    if (pls.length && (/\bwhere\b|\bway to\b|\bhow (do i|to) get\b/i.test(p.text) || bare))
+      return { status: "place", place: pls[0].id, title: `The way to ${pls[0].name}`, explain: "From the map stored on your phone. What official alerts say about it:", related: about(p.text), flags: [] };
+
+    // 2c. "The hospital is closed": the place's state comes from verified alerts.
+    if (pls.length === 1 && !isQuestion(p.text)) {
+      const pl = pls[0], t = norm(p.text);
+      const saysClosed = /\b(closed|shut|not open|evacuated|destroyed|gone|full)\b/.test(t), saysOpen = !saysClosed && /\b(open|opened|working|running)\b/.test(t);
+      const official = genuine.filter((k) => placesIn(k.msg.text).includes(pl) || (pl.alias && norm(k.msg.text).includes(pl.alias)));
+      if ((saysClosed || saysOpen) && official.length) {
+        const right = saysClosed === !!pl.closed;
+        return { status: right ? "matches" : "contradicts", title: right ? `Yes: ${pl.name} is ${pl.closed ? "closed" : "open"}` : `No: ${pl.name} is ${pl.closed ? "closed" : "open"}`,
+          explain: right ? "That is what the verified alerts on this phone say." : "Verified alerts on this phone say otherwise. Treat this as a rumour and don't pass it on.", related: official.slice(-3).reverse(), place: pl.closed ? null : pl.id, flags: right ? [] : flags };
+      }
+    }
+
     // 3. Words from a verified alert, retyped or quoted.
     const q = quoteOf(p.text, genuine);
     if (q) return { status: "matches", title: "Matches a verified alert", explain: `This is what the alert from ${q.msg.from} at ${q.msg.time.slice(11, 16)} says. This phone holds the signed original.`, related: [q], flags: [] };
@@ -181,15 +230,17 @@
 
     // 5. A question: answer from verified alerts.
     const related = about(p.text);
-    if (/\?\s*$/.test(p.text) || /^(is|are|can|could|should|where|what|when|how|do|does|will|any)\b/i.test(p.text.trim()))
+    if (isQuestion(p.text))
       return related.length
         ? { status: "answer", title: "Here's what the official alerts say", explain: "Verified alerts on this phone about the same subject, newest first:", related, flags: [] }
         : { status: "unconfirmed", title: "No official word on this yet", explain: "No official alert covers this yet. Check again after the next update, or ask at a rest centre.", related, flags: [] };
 
     // 6. A claim: does any verified alert on the same subject agree or disagree?
-    const against = related.find((k) => stance(k.msg.text, p.text) < 0);
+    const claimA = withAlias(p.text), relA = about(claimA);
+    for (const k of relA) if (!related.includes(k)) related.push(k);
+    const against = related.find((k) => stance(k.msg.text, claimA) < 0);
     if (against) return { status: "contradicts", title: "Contradicts a verified alert", explain: "A verified alert on the same subject says otherwise. Treat this as a rumour and don't pass it on.", related: [against, ...related.filter((k) => k !== against)], flags };
-    const along = related.find((k) => stance(k.msg.text, p.text) > 0);
+    const along = related.find((k) => stance(k.msg.text, claimA) > 0);
     if (along) return { status: "partial", title: "Partly confirmed", explain: "A verified alert says something similar, but not in these words. Act on the official wording below, not on the version you heard.", related: [along, ...related.filter((k) => k !== along)], flags };
     return { status: "unconfirmed", title: related.length ? "Not confirmed by any official alert" : "Nothing official about this yet",
       explain: related.length ? "No verified alert says this. Here is what has been said officially on the same subject. Don't pass it on until it is confirmed." : "No verified alert covers this. Don't act on it or pass it on until it is confirmed.",
