@@ -58,4 +58,114 @@ const Q = {
   who:    ["Who published it?", {official:"Official body or established outlet", small:"A named person or small site", anon:"Anonymous or forwarded", unknown:"I don't know"}],
   track:  ["What is that source's track record?", {good:"Usually accurate", mixed:"Mixed", bad:"Has spread false information", unknown:"No known history"}],
   confirm:["Do independent sources confirm it?", {many:"Yes, two or more", one:"Yes, one", none:"I looked and found none", against:"They contradict it", unchecked:"I haven't checked"}],
-  origin: ["Did you trace it to the original?", {match:"Yes, it says the same", differs:"Yes, but it says something
+  origin: ["Did you trace it to the original?", {match:"Yes, it says the same", differs:"Yes, but it says something different", unknown:"No, I couldn't or didn't"}],
+  media:  ["Do the date and images belong to this event?", {ok:"Yes", old:"No, old or from another event", unknown:"Can't tell or no date or image"}],
+  plaus:  ["Does it fit what you already know?", {fits:"Yes", odd:"It is surprising", impossible:"It conflicts with established facts"}]
+};
+const REL = {A:"Completely reliable",B:"Usually reliable",C:"Fairly reliable",D:"Not usually reliable",E:"Unreliable",F:"Reliability cannot be judged"};
+const CRED = {1:"Confirmed",2:"Probably true",3:"Possibly true",4:"Doubtful",5:"Improbable",6:"Truth cannot be judged"};
+const VERDICT = {
+  1:"Reasonable to rely on. Share the original source rather than the message.",
+  2:"Likely true. Say it is not fully confirmed if you pass it on.",
+  3:"Unverified. Don't share it yet.",
+  4:"Doubtful. Don't share it.",
+  5:"The evidence points against it. Don't share it, and consider correcting it.",
+  6:"Cannot be judged yet. Don't share it until you have checked."
+};
+const FLAGS = [
+  ["Urgency", /\b(urgent|breaking|immediately|right now|before it'?s too late)\b/gi],
+  ["Pressure to share", /\b(share (this|now)|forward (this|to)|spread the word|send this)\b/gi],
+  ["Secrecy or cover-up", /\b(they don'?t want you|media won'?t|cover[- ]?up|before (they|it'?s) delete\w*)/gi],
+  ["Vague authority", /\b(experts say|sources say|scientists say|people are saying|a friend (of mine )?(said|works))\b/gi],
+  ["Emotional language", /\b(shocking|outrageous|unbelievable|terrifying|disgusting)\b/gi],
+  ["Shouting capitals", /\b[A-Z]{3,}(\s+[A-Z]{3,})+\b/g],
+  ["Repeated punctuation", /[!?]{2,}/g]
+];
+const EXAMPLES = {
+  "Library notice": ["The university library will close at 8pm on Friday for maintenance, according to its official website.", {who:"official",track:"good",confirm:"many",origin:"match",media:"ok",plaus:"fits"}],
+  "Panic forward": ["URGENT!!! ALL TRAINS CANCELLED tomorrow. A friend of mine works there. Share this before they delete it!!!", {who:"anon",track:"unknown",confirm:"none",origin:"unknown",media:"unknown",plaus:"odd"}],
+  "Convincing but false": ["Transit Authority: Riverside Station is closed on Monday for engineering works. Please use Central Station.", {who:"official",track:"good",confirm:"none",origin:"differs",media:"old",plaus:"fits"}]
+};
+
+function reliability(a){
+  if(a.track==="bad") return "E";
+  const table = {good:{official:"A",small:"B",anon:"C",unknown:"C"},
+                 mixed:{official:"C",small:"C",anon:"D",unknown:"D"},
+                 unknown:{official:"C",small:"D",anon:"F",unknown:"F"}};
+  return table[a.track][a.who];
+}
+function credibility(a){
+  if(a.confirm==="against" || a.origin==="differs" || a.media==="old") return 5;
+  if(a.confirm==="unchecked") return 6;
+  if(a.plaus==="impossible") return 4;
+  if(a.confirm==="many") return a.origin==="match" ? 1 : 2;
+  if(a.confirm==="one") return 2;
+  return a.plaus==="fits" ? 3 : 4;
+}
+function nextSteps(a){
+  const n=[];
+  if(a.who==="anon"||a.who==="unknown") n.push("Find out who first posted it.");
+  if(a.track==="unknown") n.push("Look up the source: what else has it published, and was it accurate?");
+  if(a.confirm!=="many") n.push("Search for two sources that did not copy each other.");
+  if(a.origin==="unknown") n.push("Trace it back to the original statement, document or footage.");
+  if(a.media==="unknown") n.push("Check the date, and reverse image search any pictures.");
+  if(a.origin==="differs"||a.media==="old") n.push("Keep a link to the real original to correct others.");
+  return n.length ? n : ["Keep an eye out for corrections."];
+}
+
+const $ = id => document.getElementById(id);
+function list(el, items){
+  el.replaceChildren(...items.map(t => Object.assign(document.createElement("li"),{textContent:t})));
+}
+for(const [key,[text,opts]] of Object.entries(Q)){
+  const label = Object.assign(document.createElement("label"),{textContent:text,htmlFor:key});
+  const sel = Object.assign(document.createElement("select"),{id:key});
+  sel.add(new Option("Choose...",""));
+  for(const [v,t] of Object.entries(opts)) sel.add(new Option(t,v));
+  sel.onchange = () => $("out").hidden = true;
+  $("questions").append(label,sel);
+}
+for(const [name,[text,answers]] of Object.entries(EXAMPLES)){
+  const b = Object.assign(document.createElement("button"),{textContent:name,type:"button"});
+  b.onclick = () => { $("claim").value=text; for(const k in answers) $(k).value=answers[k]; run(); };
+  $("examples").append(b);
+}
+$("claim").oninput = () => $("out").hidden = true;
+
+function highlight(text){
+  const hits=[], found=new Set();
+  for(const [name,re] of FLAGS)
+    for(const m of text.matchAll(re)){ hits.push([m.index,m.index+m[0].length]); found.add(name); }
+  hits.sort((x,y)=>x[0]-y[0]);
+  const view=$("text-view"); view.replaceChildren();
+  let pos=0;
+  for(const [start,end] of hits){
+    if(end<=pos) continue;
+    const from=Math.max(start,pos);
+    view.append(text.slice(pos,from), Object.assign(document.createElement("mark"),{textContent:text.slice(from,end)}));
+    pos=end;
+  }
+  view.append(text.slice(pos));
+  list($("flags"), found.size ? [...found] : ["None found"]);
+}
+
+function run(){
+  const a = Object.fromEntries(Object.keys(Q).map(k=>[k,$(k).value]));
+  const text = $("claim").value.trim();
+  const missing = !text || Object.values(a).some(v=>!v);
+  $("warn").textContent = missing ? "Add the claim and answer all six questions." : "";
+  $("out").hidden = missing;
+  if(missing) return;
+  const r=reliability(a), c=credibility(a);
+  $("grade").textContent = r+c;
+  $("meaning").textContent = "Source "+r+": "+REL[r]+". Information "+c+": "+CRED[c]+".";
+  $("verdict").textContent = VERDICT[c];
+  list($("why"), Object.entries(Q).map(([k,[q,opts]]) => q+" "+opts[a[k]]));
+  list($("next"), nextSteps(a));
+  highlight(text);
+  $("out").scrollIntoView({block:"start"});
+}
+$("run").onclick = run;
+</script>
+</body>
+</html>
