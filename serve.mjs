@@ -9,7 +9,9 @@ const port = +(process.argv[2] || 8080);
 const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png" };
 
 http.createServer(async (req, res) => {
-  let path = decodeURIComponent(new URL(req.url, "http://x").pathname);
+  let path;
+  try { path = decodeURIComponent(new URL(req.url, "http://x").pathname); }
+  catch { res.writeHead(400); return res.end("bad request"); }
   if (path.endsWith("/")) path += "index.html";
   const file = normalize(join(root, path));
   if (!file.startsWith(normalize(root))) { res.writeHead(403); return res.end(); }
