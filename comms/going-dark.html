@@ -3,25 +3,142 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Going Dark · offline comms</title>
+<title>Going Dark · DEAD DROP offline comms</title>
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="deaddrop.css">
 </head>
 <body>
 <header>
   <div class="brand">GOING DARK<span class="cursor">_</span></div>
-  <div class="tag">No internet. No power grid. No signal. Still talking.</div>
+  <div class="tag">No masts. No mobile data. Still talking, still navigating, still able to tell truth from rumour.</div>
   <nav><a href="../index.html">← Simulator</a><a href="verify.html">Verify an alert</a></nav>
 </header>
-<main style="display:block;padding:20px;max-width:900px">
-  <div class="card">
-    <h3>Placeholder · owner: Going Dark teammate</h3>
-    <p>Build the decentralised fallback channel here. It must work with every network off (airplane mode).</p>
-    <p class="muted">Suggested approach: data-over-sound between laptops/phones (speaker → microphone), store-and-forward so each device relays what it heard.
-      Messages use the shared format below so the Verify page can check them.</p>
-<pre class="muted">{ "from": "Council Emergency Cell", "time": "2026-12-12T14:05:00Z",
-  "text": "Water safe to drink in South. Shelter at Town Hall.",
-  "sig": "&lt;base64 ECDSA P-256 signature over from|time|text&gt;" }</pre>
-  </div>
-</main>
+
+<div class="gd">
+  <!-- ===== The citizen's phone ===== -->
+  <section class="phone-col">
+    <div class="phone" id="phone">
+      <div class="statusbar">
+        <span>No service <b class="x">✕</b></span>
+        <span id="sb-mesh" class="mesh-on">MESH · 0 nearby</span>
+        <span id="sb-clock">T+00:00</span>
+      </div>
+      <div class="appbar">
+        <div class="appname">DEAD DROP</div>
+        <div class="appsub">Comms blackout · mesh mode</div>
+      </div>
+
+      <div class="screens">
+        <!-- Alerts -->
+        <div class="screen" id="scr-alerts">
+          <button class="check-btn" id="open-check">Check a message someone showed you</button>
+          <ul class="alerts" id="alert-list"></ul>
+        </div>
+
+        <!-- Map -->
+        <div class="screen hidden" id="scr-map">
+          <div class="gps">GPS fix from satellites · <b>no mobile data needed</b> · map stored on phone</div>
+          <div class="chips" id="map-chips"></div>
+          <svg id="map" viewBox="0 0 1000 700" preserveAspectRatio="xMidYMid meet"></svg>
+          <div class="place-card hidden" id="place-card"></div>
+        </div>
+
+        <!-- Mesh -->
+        <div class="screen hidden" id="scr-mesh">
+          <div class="mesh-hero">
+            <div class="big" id="mesh-near">0</div>
+            <div class="muted small">phones and relay posts in radio range (Bluetooth / Wi-Fi Direct, ~80 m)</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="relay-toggle" checked> Carry messages for others <span class="muted small">(~2% battery an hour)</span></label>
+          <div class="kv"><span>Messages stored on this phone</span><b id="mesh-stored">0</b></div>
+          <div class="kv"><span>Passed on to other phones</span><b id="mesh-passed">0</b></div>
+          <div class="kv"><span>Fakes blocked by this phone</span><b id="mesh-blocked">0</b></div>
+          <h4>Nearest relay posts</h4>
+          <ul class="relays" id="relay-list"></ul>
+          <p class="muted small">Relay posts are solar-powered boxes at public buildings. Like a Cold War dead drop: anyone walking past drops off and picks up messages, with no tower in between.</p>
+        </div>
+
+        <!-- Chat -->
+        <div class="screen hidden" id="scr-chat">
+          <button class="safe-btn" id="safe-btn">I'm safe: tell my contacts</button>
+          <div class="contacts" id="contacts"></div>
+          <ul class="chat" id="chat-list"></ul>
+          <form class="compose" id="compose">
+            <input id="compose-text" autocomplete="off" placeholder="Message Mum…" maxlength="200">
+            <button>Send</button>
+          </form>
+        </div>
+      </div>
+
+      <nav class="tabs" id="tabs">
+        <button data-tab="alerts" class="on">Alerts<i id="badge-alerts" class="badge hidden"></i></button>
+        <button data-tab="map">Map</button>
+        <button data-tab="mesh">Mesh</button>
+        <button data-tab="chat">Chat<i id="badge-chat" class="badge hidden"></i></button>
+      </nav>
+
+      <div class="toast hidden" id="toast"></div>
+
+      <div class="sheet hidden" id="sheet">
+        <div class="sheet-body">
+          <button class="sheet-close" id="sheet-close" aria-label="Close">✕</button>
+          <div id="sheet-content"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== Bird's-eye view for the judges ===== -->
+  <section class="ops">
+    <div class="card">
+      <h3>Bird's-eye view · the town with no masts</h3>
+      <canvas id="world" width="1000" height="700"></canvas>
+      <div class="legend2">
+        <span><i style="background:#5b6573"></i>phone</span>
+        <span><i style="background:var(--up)"></i>has genuine alert</span>
+        <span><i style="background:var(--backup)"></i>unverified report</span>
+        <span><i style="background:var(--down)"></i>carrying a fake</span>
+        <span><i class="ring"></i>blocked a fake</span>
+        <span><i class="sq"></i>relay post</span>
+        <span><i class="you"></i>you</span>
+      </div>
+      <div class="stat" id="stat">Every dot is a phone. Messages hop when two phones are within ~80 m, and people walking around carry them further.</div>
+      <div class="controls2">
+        <label class="switch"><input type="checkbox" id="verify-toggle" checked> Phones check signatures before relaying</label>
+        <span class="speed">Speed <button data-speed="1" class="on">×1</button><button data-speed="4">×4</button><button data-speed="12">×12</button></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Council emergency cell (authority)</h3>
+      <textarea id="auth-text" rows="2">Rest centre OPEN at the Fire Station (South) from 15:00. Bring your medication.</textarea>
+      <div class="row"><button id="auth-send" class="go">Sign and broadcast from Town Hall</button></div>
+      <p class="muted small">Signs with the council's private key (ECDSA P-256). Every phone already holds the matching public key, so it can check the alert with no network.</p>
+    </div>
+
+    <div class="card">
+      <h3>Adversary</h3>
+      <div class="row">
+        <button id="adv-fake" class="bad">Inject a fake "official" alert</button>
+        <button id="adv-edit" class="bad">Edit a real alert</button>
+      </div>
+      <p class="muted small">Fakes start on one phone near the hospital. Phones that check signatures refuse to pass them on, so the rumour dies out. Untick the check above to see it spread instead.</p>
+    </div>
+
+    <div class="card how">
+      <h3>How it works</h3>
+      <ol>
+        <li><b>Messaging</b>: phones talk directly over Bluetooth / Wi-Fi Direct and store-and-forward, so a message reaches people with no mast and no internet.</li>
+        <li><b>Navigation</b>: GPS comes from satellites and works without mobile data. The map and the list of shelters are stored on the phone in advance, and routes are worked out on the phone.</li>
+        <li><b>Verification</b>: official alerts are signed. Phones check them offline, show genuine ones in green, and refuse to relay fakes. The map only changes on verified alerts.</li>
+        <li><b>No centre to knock out</b>: every phone and relay post is equal. Losing any of them only slows things down.</li>
+      </ol>
+      <button id="reset" class="small">Reset demo</button>
+    </div>
+  </section>
+</div>
+
+<script src="alertsig.js"></script>
+<script src="deaddrop.js"></script>
 </body>
 </html>
