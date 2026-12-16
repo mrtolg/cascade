@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DEAD DROP · Manchester city centre prototype</title>
+<link rel="stylesheet" href="../css/style.css">
+<style>
+  .mc { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; padding: 14px 18px; align-items: start; }
+  #mc-map { width: 100%; height: auto; max-height: calc(100vh - 110px); display: block; background: #0f1317; border-radius: 8px; cursor: crosshair; }
+  #mc-map .st { fill: none; stroke: #2b3440; stroke-linecap: round; stroke-linejoin: round; }
+  #mc-map .t1 { stroke: #3a4552; stroke-width: 9; }
+  #mc-map .t2 { stroke-width: 6; }
+  #mc-map .t3 { stroke: #2d3a2f; stroke-width: 5; stroke-dasharray: 2 6; }
+  #mc-map .blocked { stroke: #ff4d4f !important; stroke-width: 10; stroke-dasharray: 10 8; }
+  #mc-map .route { fill: none; stroke: #6cc4ff; stroke-width: 14; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 26 14; animation: march 1s linear infinite; }
+  @keyframes march { to { stroke-dashoffset: -40; } }
+  #mc-map .trail { fill: none; stroke: #ffd34d; stroke-width: 10; stroke-linejoin: round; stroke-linecap: round; opacity: .9; }
+  #mc-map .pl circle { stroke: #0b0d10; stroke-width: 6; }
+  #mc-map .pl text { font: 700 40px ui-monospace, Consolas, monospace; text-anchor: middle; fill: #0b0d10; pointer-events: none; }
+  #mc-map .pl .lbl { font: 400 44px ui-monospace, Consolas, monospace; fill: #e6e9ee; paint-order: stroke; stroke: #0b0d10; stroke-width: 7px; }
+  #mc-map .pl.dim { opacity: .3; }
+  #mc-map .pin text { font: 700 44px ui-monospace, Consolas, monospace; fill: #fff; text-anchor: middle; paint-order: stroke; stroke: #0b0d10; stroke-width: 7px; }
+  #mc-map .rng { fill: none; stroke: #6cc4ff33; stroke-width: 3; }
+  #mc-map .ph { fill: #5b6573; }
+  #mc-map .ph.has { fill: #6cc4ff; }
+  .side .card { margin-bottom: 12px; }
+  .side h3 { margin-top: 0; }
+  .modes, .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+  .modes button.on, .chips button.on { border-color: var(--text); color: var(--text); }
+  .res { font-size: 13px; margin-top: 6px; }
+  .res ol { margin: 6px 0 0; padding-left: 20px; }
+  .res li { margin: 2px 0; }
+  .big { font-size: 20px; font-weight: 700; color: var(--up); }
+  .warn { color: var(--backup); }
+  .algo { font-size: 12px; color: var(--muted); }
+  .algo code { color: var(--text); }
+  .trace { background: #1a1708; border: 1px solid #5a4a12; border-radius: 6px; padding: 6px 8px; margin-top: 6px; color: #ffe9a8; font-size: 12px; }
+  .trace:empty { display: none; }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+  @media (max-width: 960px) { .mc { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">DEAD DROP<span class="cursor">_</span></div>
+  <div class="tag">Prototype on the real Manchester city centre street map. Offline routing and mesh messaging, no masts needed.</div>
+  <nav><a href="going-dark.html">← Concept app</a></nav>
+</header>
+
+<div class="mc">
+  <section>
+    <svg id="mc-map"></svg>
+    <div class="legend">
+      <span><i style="background:#3a4552"></i>main road</span>
+      <span><i style="background:#2b3440"></i>street</span>
+      <span><i style="background:#2d3a2f"></i>pedestrian street</span>
+      <span><i style="background:#ff4d4f"></i>blocked street</span>
+      <span><i style="background:#6cc4ff"></i>shortest route / phone holding the message</span>
+      <span><i style="background:#ffd34d"></i>path the message took</span>
+      <span id="mc-src"></span>
+    </div>
+  </section>
+
+  <section class="side">
+    <div class="card">
+      <h3>1 · Shortest walking route</h3>
+      <div class="modes" id="modes">
+        <button data-m="start" class="on">Set start</button>
+        <button data-m="end">Set destination</button>
+        <button data-m="block">Block a street</button>
+      </div>
+      <div class="muted small" id="hint">Click the map to choose where you are. You start in the Northern Quarter.</div>
+      <div class="res" id="route-res"></div>
+    </div>
+
+    <div class="card">
+      <h3>2 · Nearest safe place</h3>
+      <div class="chips" id="near"></div>
+      <div class="muted small">Searches every place of that kind at once and takes the closest by walking distance, not straight-line distance.</div>
+    </div>
+
+    <div class="card">
+      <h3>3 · Message with no masts</h3>
+      <div class="row">
+        <button class="go" id="send">Send "I'm safe" to Mum</button>
+        <button id="mesh-reset">Reset</button>
+      </div>
+      <label class="small"><input type="checkbox" id="relays" checked> Solar relay posts at public buildings</label>
+      <div class="res" id="mesh-res">200 phones carried by people walking the real streets. Phone to phone: 90 m. Relay posts: 190 m.</div>
+      <div class="trace" id="mesh-trace"></div>
+    </div>
+
+    <div class="card algo">
+      <h3 style="color:var(--text)">How it works</h3>
+      <p><b>Map:</b> <span id="algo-size"></span>, from OpenStreetMap, stored on the phone in advance. GPS works from satellites, with no mobile data.</p>
+      <p><b>Routing:</b> Dijkstra's algorithm with a priority queue: always grow the closest junction not yet settled, until the destination is settled. A blocked street is removed from the graph and the route is worked out again. <span id="algo-time"></span></p>
+      <p><b>Nearest place:</b> one Dijkstra run from you, stopping at the first junction that belongs to a place of the chosen kind.</p>
+      <p><b>Messages:</b> store-and-forward. Each phone keeps the message and hands it to any phone or relay post in range; people walking carry it across gaps in the network.</p>
+    </div>
+  </section>
+</div>
+
+<script src="manchester-data.js"></script>
+<script src="manchester.js"></script>
+</body>
+</html>
